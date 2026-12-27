@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Primus motor</title>
+<meta name="claude:search" content="An artificial life simulator seen through a microscope. Soft-bodied organisms whose only drive is to minimise free energy learn, grow, breed and hunt on a slide of algae. Click one to follow it and zoom inside, where every cell of the body is one hidden state of its mind. Active inference sandbox, evolution and digital petri dish game.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&display=swap">
+<!-- style.css -->
+</head>
+<body>
+<main id="stage" aria-label="Microscope view of the living world">
+  <canvas id="gl"></canvas>
+  <canvas id="ink" tabindex="0" aria-label="World. Drag to pan, scroll or pinch to zoom, click an organism to follow it."></canvas>
+  <header>
+    <h1>Primus motor</h1>
+    <p id="census" aria-live="off"></p>
+    <button id="how" class="quiet">How it works</button>
+  </header>
+  <p id="tip" hidden></p>
+  <p id="fault" hidden></p>
+  <div id="bar" role="toolbar" aria-label="Controls">
+    <button id="play" aria-label="Pause"></button>
+    <div class="seg" id="speed" role="group" aria-label="Speed"></div>
+    <div class="seg" id="tool" role="group" aria-label="What a click does"></div>
+    <div class="seg" role="group" aria-label="Zoom">
+      <button id="out" aria-label="Zoom out"><svg viewBox="0 0 20 20"><path d="M4 10h12"/></svg></button>
+      <button id="in" aria-label="Zoom in"><svg viewBox="0 0 20 20"><path d="M4 10h12M10 4v12"/></svg></button>
+    </div>
+  </div>
+</main>
+<aside id="panel">
+  <section id="one" hidden>
+    <div class="head">
+      <h2 id="name"></h2>
+      <button id="close" class="quiet" aria-label="Back to the world">Back to world</button>
+    </div>
+    <p id="kin"></p>
+    <button id="dive" class="main">Look inside</button>
+    <dl class="facts" id="body"></dl>
+    <h3>Free energy <span id="fnow"></span></h3>
+    <div class="split" id="split"></div>
+    <p class="key"><span><i class="k1"></i>complexity: how far its beliefs had to move</span><span><i class="k2"></i>inaccuracy: what it still could not explain</span></p>
+    <canvas class="chart" id="cF"></canvas>
+    <h3>Growth <span id="nnow"></span></h3>
+    <canvas class="chart" id="cN"></canvas>
+    <p id="next"></p>
+    <h3>Next action</h3>
+    <div id="acts"></div>
+    <p class="note">Bars are the probability of each action. The number is what the agent expects to learn from it, in nats.</p>
+  </section>
+  <section id="all">
+    <h2>The world</h2>
+    <dl class="facts" id="facts"></dl>
+    <h3>Population <span id="popnow"></span></h3>
+    <canvas class="chart" id="cP"></canvas>
+    <h3>Largest body <span id="bignow"></span></h3>
+    <canvas class="chart" id="cB"></canvas>
+    <button id="big">Follow the largest</button>
+    <h3>Conditions</h3>
+    <label class="row" for="sun"><span>Sunlight</span><input id="sun" type="range" min="0" max="3" step="0.1" value="1"><output id="sunv">1.0</output></label>
+    <label class="row" for="curious"><span>Curiosity</span><input id="curious" type="range" min="0" max="1" step="0.1" value="1"><output id="curv">1.0</output></label>
+    <label class="tick" for="grow"><input id="grow" type="checkbox" checked><span>Minds may grow</span></label>
+    <label class="tick" for="breed"><input id="breed" type="checkbox" checked><span>Bodies may breed</span></label>
+    <p class="note">Curiosity 1 is the theory. Anything less is an ablation: agents stop valuing what they could learn.</p>
+    <form id="fresh"><label for="seed">Seed</label><input id="seed" inputmode="numeric" value="7" autocomplete="off"><button class="main">New world</button></form>
+  </section>
+</aside>
+<dialog id="about" aria-labelledby="ah">
+  <h2 id="ah" tabindex="-1" autofocus>Nothing here is told what to do</h2>
+  <p>There is no reward, no fitness score and no script. Each organism carries a model of what causes its sensations, and does one thing: keep free energy, a measure of surprise, as low as it can. Its single innate belief is that it is well fed.</p>
+  <figure><canvas id="legend"></canvas></figure>
+  <h3>What you are looking at</h3>
+  <p>The body is the mind. Every cell is one situation the organism has learned to tell apart. The lit cell is the situation it believes it is in now. Bright cells are situations it would like to be in, dark ones it would rather avoid. A ring around a group of cells is a slower context, a belief that spans many situations; the small granules are contexts not in force.</p>
+  <p>Zoom in and each cell shows what it expects: an arrow toward the smell of food, a green arc for food underfoot, a dot where another body would be. Threads run to the situations it expects next.</p>
+  <h3>How it lives</h3>
+  <p><b>Perceive.</b> Find the cells that best explain the current sensation, given the last action.</p>
+  <p><b>Learn.</b> Adjust what those cells expect and what each action leads to.</p>
+  <p><b>Grow.</b> When two causes explain a cell's history better than one, the cell divides. When one explains two cells, they fuse. When slower contexts improve prediction, a new level is added on top. The model has no maximum size or depth. What stops a body from growing is running out of energy, or out of things worth telling apart.</p>
+  <p><b>Act.</b> Prefer actions expected to keep it fed and actions expected to teach it something. Both are the same quantity, expected free energy, measured in nats.</p>
+  <p><b>Breed.</b> A well-fed body buds off a small copy of its best-supported beliefs, with slightly altered priors.</p>
+  <h3>What to try</h3>
+  <p>Follow a newborn and watch it divide. Set curiosity to 0. Drop a dice-roller, which acts at random, among the others. Turn the sun down.</p>
+  <form method="dialog"><button class="main">Watch</button></form>
+</dialog>
+<!-- app.js -->
+</body>
+</html>

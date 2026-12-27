@@ -1,0 +1,18 @@
+[package]
+name = "primus-motor"
+version = "0.1.0"
+edition = "2021"
+description = "A life simulator whose only driving force is the minimisation of free energy"
+license = "MIT"
+
+[lib]
+name = "primus_motor"
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"

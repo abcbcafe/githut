@@ -1,8 +1,8 @@
 //! What evolution can change. A genome holds priors and body parts, never behaviours.
 //!
-//! Three of its parts are lists of genes that can be copied, lost, invented and exchanged: senses,
-//! acts and enzymes. The number of channels a mind perceives through and the number of things it
-//! can do are therefore as open-ended as the number of its cells.
+//! Four of its parts are lists of genes that can be copied, lost, invented and exchanged: senses,
+//! acts, enzymes and shoots. The number of channels a mind perceives through, the number of things
+//! it can do and the intricacy of its body are therefore as open-ended as the number of its cells.
 //!
 //! Everything chemical lives on one wheel, 0..1: foods, flesh, scents, receptors and enzymes. It is
 //! also the colour wheel on screen, so what an organism is made of can be seen, smelled and eaten.
@@ -113,6 +113,27 @@ pub struct Enzyme {
     pub share: f64,
 }
 
+/// One order of branching in the body plan. The first shoot grows from the middle of the body: one
+/// of them is an axis with the head at its front, two are mirror images, more are arms all around. Every later shoot grows
+/// in pairs on each copy of the one before it, so that copying a gene turns a star into a feathered
+/// star. The body plan is only a place for cells to gather; how many there are is up to the mind.
+#[derive(Clone, Copy, Debug)]
+pub struct Shoot {
+    pub id: u32,
+    /// How many arms, or how many pairs along the parent. Rounded.
+    pub fold: f64,
+    /// Where along the parent the first pair sits.
+    pub from: f64,
+    /// Angle to the parent, or of the whole body to its heading.
+    pub angle: f64,
+    /// Length, relative to the other shoots.
+    pub length: f64,
+    /// Thickness, relative to its length.
+    pub girth: f64,
+    /// Total bend from base to tip. A full turn closes a ring, more make a spiral.
+    pub curl: f64,
+}
+
 /// Traits that are single numbers.
 pub const FLESH: usize = 0;
 pub const LEAF: usize = 1;
@@ -134,7 +155,19 @@ pub const SETPOINT: usize = 16;
 pub const TOLERANCE: usize = 17;
 pub const IMPATIENCE: usize = 18;
 pub const PRECISION: usize = 19;
-pub const T: usize = 20;
+/// How firmly the body holds on to the ground.
+pub const ROOT: usize = 20;
+/// How far the young are cast.
+pub const CAST: usize = 21;
+/// Chance that a child stays attached to its mother.
+pub const CLING: usize = 22;
+/// Distance between cells.
+pub const LOOSE: usize = 23;
+/// Markings: stripes per body, and their place on the colour wheel relative to the flesh. Nothing
+/// in the world responds to them, so they drift, and show who is related to whom.
+pub const BANDS: usize = 24;
+pub const DYE: usize = 25;
+pub const T: usize = 26;
 
 /// How a trait varies. `Ratio` traits change by a factor, `Step` traits by an amount.
 #[derive(Clone, Copy, PartialEq)]
@@ -188,6 +221,12 @@ pub const TRAITS: [Trait; T] = [
     t("tolerance", 0.4, 0.05, 1.0, Vary::Ratio, 0.06),
     t("impatience", 0.03, 0.005, 0.5, Vary::Ratio, 0.08),
     t("resolve", 3.0, 0.2, 30.0, Vary::Ratio, 0.08),
+    t("root", 0.0, 0.0, 1.0, Vary::Step, 0.04),
+    t("cast", 3.0, 0.5, 60.0, Vary::Ratio, 0.10),
+    t("cling", 0.0, 0.0, 1.0, Vary::Step, 0.04),
+    t("looseness", 1.0, 0.85, 1.7, Vary::Ratio, 0.025),
+    t("bands", 0.0, 0.0, 6.0, Vary::Step, 0.20),
+    t("dye", 0.0, 0.0, 1.0, Vary::Wheel, 0.03),
 ];
 
 #[derive(Clone, Debug)]
@@ -195,6 +234,7 @@ pub struct Genome {
     pub senses: Vec<Sense>,
     pub acts: Vec<Act>,
     pub enzymes: Vec<Enzyme>,
+    pub shoots: Vec<Shoot>,
     pub t: [f64; T],
 }
 
@@ -207,7 +247,8 @@ pub struct Offspring {
 }
 
 impl Genome {
-    /// The first cells: nine senses, six acts, one enzyme for algae, no weapons and no defences.
+    /// The first cells: a drop with nine senses, six acts, one enzyme for algae, no weapons and no
+    /// defences.
     pub fn founder() -> Self {
         let q = std::f64::consts::FRAC_PI_2;
         let sense = |id, kind, tune, focus, angle, reach, acuity| Sense { id, kind, tune, focus, angle, reach, acuity };
@@ -226,20 +267,77 @@ impl Genome {
             ],
             acts: vec![act(1, 0.0, 0.0, 0.0), act(2, 1.5, 0.0, 0.0), act(3, 0.7, 0.7, 0.0), act(4, 0.7, -0.7, 0.0), act(5, 0.0, 0.0, 1.0), act(6, 3.0, 0.0, 0.0)],
             enzymes: vec![Enzyme { id: 1, at: ALGAE, breadth: 0.06, share: 1.0 }],
+            shoots: vec![Shoot { id: 1, fold: 1.0, from: 0.5, angle: 0.0, length: 1.0, girth: 0.9, curl: 0.0 }],
             t: std::array::from_fn(|i| TRAITS[i].founder),
         }
     }
 
-    /// The same body made for warm vents: it tastes, smells and digests mats instead of algae.
+    /// A worm made for warm vents: it tastes, smells and digests mats instead of algae.
     pub fn vent_founder() -> Self {
         let mut g = Genome::founder();
         for s in g.senses.iter_mut().filter(|s| s.tune == ALGAE) {
             s.tune = MAT;
         }
         g.enzymes[0].at = MAT;
+        g.shoots[0].girth = 0.1;
         g.t[FLESH] = 0.70;
         g.t[WARMTH] = 0.60;
         g
+    }
+
+    /// A rosette that holds on to the ground, lives on light and throws its young into the water.
+    /// Its flesh is green enough for the gut of an algae-eater.
+    pub fn leafy_founder() -> Self {
+        let mut g = Genome::founder();
+        g.shoots[0] = Shoot { id: 2, fold: 5.0, from: 0.5, angle: 0.0, length: 1.0, girth: 0.16, curl: 0.0 };
+        g.t[FLESH] = 0.42;
+        g.t[LEAF] = 0.5;
+        g.t[ROOT] = 0.8;
+        g.t[CAST] = 18.0;
+        g
+    }
+
+    /// A loose crescent with trailing threads that eats what the dead leave behind, and algae too,
+    /// neither very well. Some of its young stay attached.
+    pub fn drifter_founder() -> Self {
+        let mut g = Genome::founder();
+        for s in g.senses.iter_mut().filter(|s| s.tune == ALGAE) {
+            s.tune = DETRITUS;
+        }
+        g.enzymes = vec![Enzyme { id: 2, at: 0.24, breadth: 0.12, share: 1.0 }];
+        g.shoots = vec![
+            Shoot { id: 3, fold: 2.0, from: 0.5, angle: 0.0, length: 1.0, girth: 0.25, curl: 1.9 },
+            Shoot { id: 4, fold: 1.0, from: 0.9, angle: 0.3, length: 1.2, girth: 0.05, curl: -0.4 },
+        ];
+        g.t[FLESH] = 0.04;
+        g.t[LOOSE] = 1.35;
+        g.t[CLING] = 0.3;
+        g
+    }
+
+    /// A finned dart with jaws, whose gut takes algae and the green flesh of rosettes alike. A
+    /// pure hunter starves before it has learned what biting is good for; this one can live on
+    /// algae in the meantime.
+    pub fn biter_founder() -> Self {
+        let mut g = Genome::founder();
+        for s in g.senses.iter_mut().filter(|s| s.tune == ALGAE && s.kind != Kind::Taste) {
+            (s.tune, s.focus) = (0.40, 0.09);
+        }
+        g.acts.push(Act { id: 7, go: 1.2, turn: 0.0, feed: 0.0, bite: 1.0 });
+        g.enzymes = vec![Enzyme { id: 3, at: 0.40, breadth: 0.07, share: 1.0 }];
+        g.shoots = vec![
+            Shoot { id: 5, fold: 1.0, from: 0.5, angle: 0.0, length: 1.8, girth: 0.25, curl: 0.0 },
+            Shoot { id: 6, fold: 1.0, from: 0.2, angle: 0.9, length: 0.8, girth: 0.15, curl: 0.0 },
+        ];
+        g.t[FLESH] = 0.97;
+        g.t[JAW] = 0.6;
+        g
+    }
+
+    /// The first cells of five ways of life. The plate is seeded with them in turn; what they
+    /// become is up to selection.
+    pub fn founders() -> Vec<Self> {
+        vec![Genome::founder(), Genome::vent_founder(), Genome::leafy_founder(), Genome::drifter_founder(), Genome::biter_founder()]
     }
 
     pub fn horizon(&self) -> f64 {
@@ -281,11 +379,13 @@ impl Genome {
         let mut senses: Vec<_> = self.senses.iter().copied().zip(own(self.senses.len())).collect();
         let mut acts: Vec<_> = self.acts.iter().copied().zip(own(self.acts.len())).collect();
         let mut enzymes: Vec<_> = self.enzymes.iter().copied().zip(own(self.enzymes.len())).collect();
+        let mut shoots: Vec<_> = self.shoots.iter().copied().zip(own(self.shoots.len())).collect();
         let mut t = self.t;
         if let Some(m) = mate {
             mix(&mut senses, &m.senses, |g| g.id, rng);
             mix(&mut acts, &m.acts, |g| g.id, rng);
             mix(&mut enzymes, &m.enzymes, |g| g.id, rng);
+            mix(&mut shoots, &m.shoots, |g| g.id, rng);
             for (x, y) in t.iter_mut().zip(&m.t) {
                 if rng.f() < 0.5 {
                     *x = *y;
@@ -305,6 +405,9 @@ impl Genome {
         }
         for (e, _) in enzymes.iter_mut() {
             e.mutate(k, rng);
+        }
+        for (s, _) in shoots.iter_mut() {
+            s.mutate(k, rng);
         }
 
         // Genes are copied, lost and, now and then, invented.
@@ -330,6 +433,24 @@ impl Genome {
         if rng.f() < 0.02 * k {
             enzymes.push((Enzyme { id: name(rng), at: rng.f(), breadth: 0.08, share: 0.6 }, None));
         }
+        restructure(&mut shoots, 0.04 * k, 1, rng, |s, id, rng| {
+            s.id = id;
+            s.length *= 0.6;
+            s.mutate(6.0, rng);
+        });
+        if rng.f() < 0.02 * k {
+            shoots.push((Shoot::random(rng), None));
+        }
+        // Now and then a body part appears a different number of times, or takes another course.
+        if rng.f() < 0.04 * k {
+            let i = rng.below(shoots.len());
+            let s = &mut shoots[i].0;
+            match rng.below(4) {
+                0 | 1 => s.fold = 1.0 + rng.below(8) as f64,
+                2 => s.curl = 4.0 * rng.normal(),
+                _ => (s.length, s.girth) = (0.4 * (2.5 * rng.f()).exp(), 0.04 * (3.0 * rng.f()).exp()),
+            }
+        }
 
         Offspring {
             senses: senses.iter().map(|s| s.1).collect(),
@@ -338,6 +459,7 @@ impl Genome {
                 senses: senses.into_iter().map(|s| s.0).collect(),
                 acts: acts.into_iter().map(|a| a.0).collect(),
                 enzymes: enzymes.into_iter().map(|e| e.0).collect(),
+                shoots: shoots.into_iter().map(|s| s.0).collect(),
                 t,
             },
         }
@@ -345,7 +467,7 @@ impl Genome {
 
     /// How different two genomes are. About 1 separates species.
     pub fn distance(&self, o: &Genome) -> f64 {
-        let traits: f64 = (0..T).map(|i| TRAITS[i].distance(self.t[i], o.t[i])).sum::<f64>() / T as f64;
+        let traits: f64 = (0..T).map(|i| TRAITS[i].distance(self.t[i], o.t[i])).sum::<f64>();
         let senses = unshared(&self.senses, &o.senses, |s| s.id, |a, b| {
             (a.kind != b.kind) as u8 as f64 + 2.0 * apart(a.tune, b.tune) * (a.focus.min(b.focus) < 0.4) as u8 as f64 + (a.angle - b.angle).sin().abs() * 0.5
         });
@@ -354,11 +476,14 @@ impl Genome {
         });
         // What it eats matters more than how its gut is put together.
         let diet: f64 = (0..12).map(|i| (self.digests(i as f64 / 12.0) - o.digests(i as f64 / 12.0)).abs()).sum::<f64>() / 3.0;
-        0.8 * traits + 0.09 * senses + 0.09 * acts + 0.5 * diet
+        let shape = unshared(&self.shoots, &o.shoots, |s| s.id, |a, b| {
+            0.15 * (a.fold - b.fold).abs() + 0.3 * (a.length / b.length).ln().abs() + 0.3 * (a.girth / b.girth).ln().abs() + 0.08 * (a.curl - b.curl).abs()
+        });
+        0.04 * traits + 0.09 * senses + 0.09 * acts + 0.22 * shape + 0.5 * diet
     }
 
     pub fn encode(&self) -> Vec<f32> {
-        let mut v = vec![self.senses.len() as f32, self.acts.len() as f32, self.enzymes.len() as f32];
+        let mut v = vec![self.senses.len() as f32, self.acts.len() as f32, self.enzymes.len() as f32, self.shoots.len() as f32];
         v.extend(self.t.map(|x| x as f32));
         for s in &self.senses {
             v.extend([f32::from_bits(s.id), s.kind as u8 as f32]);
@@ -372,26 +497,34 @@ impl Genome {
             v.push(f32::from_bits(e.id));
             v.extend([e.at, e.breadth, e.share].map(|x| x as f32));
         }
+        for s in &self.shoots {
+            v.push(f32::from_bits(s.id));
+            v.extend([s.fold, s.from, s.angle, s.length, s.girth, s.curl].map(|x| x as f32));
+        }
         v
     }
 
     /// Returns the genome and how many numbers it took, or `None` if they do not describe one.
     pub fn decode(v: &[f32]) -> Option<(Genome, usize)> {
-        let [ns, na, ne] = [0, 1, 2].map(|i| v.get(i).copied().unwrap_or(0.0) as usize);
-        let end = 3 + T + 7 * ns + 5 * na + 4 * ne;
-        if ns < 1 || na < 1 || ne < 1 || v.len() < end || v[3..3 + T].iter().any(|x| !x.is_finite()) {
+        let [ns, na, ne, nb] = [0, 1, 2, 3].map(|i| v.get(i).copied().unwrap_or(0.0) as usize);
+        let s0 = 4 + T;
+        let a0 = s0 + 7 * ns;
+        let e0 = a0 + 5 * na;
+        let b0 = e0 + 4 * ne;
+        let end = b0 + 7 * nb;
+        if ns < 1 || na < 1 || ne < 1 || nb < 1 || v.len() < end || v[4..s0].iter().any(|x| !x.is_finite()) {
             return None;
         }
         let x = |i: usize| v[i] as f64;
-        let (a0, e0) = (3 + T + 7 * ns, 3 + T + 7 * ns + 5 * na);
         let g = Genome {
-            t: std::array::from_fn(|i| x(3 + i).clamp(TRAITS[i].low, TRAITS[i].high)),
+            t: std::array::from_fn(|i| x(4 + i).clamp(TRAITS[i].low, TRAITS[i].high)),
             senses: (0..ns)
-                .map(|k| 3 + T + 7 * k)
+                .map(|k| s0 + 7 * k)
                 .map(|i| Sense { id: v[i].to_bits(), kind: KINDS[(v[i + 1] as usize).min(KINDS.len() - 1)], tune: x(i + 2), focus: x(i + 3), angle: x(i + 4), reach: x(i + 5), acuity: x(i + 6) })
                 .collect(),
             acts: (0..na).map(|k| a0 + 5 * k).map(|i| Act { id: v[i].to_bits(), go: x(i + 1), turn: x(i + 2), feed: x(i + 3), bite: x(i + 4) }).collect(),
             enzymes: (0..ne).map(|k| e0 + 4 * k).map(|i| Enzyme { id: v[i].to_bits(), at: x(i + 1), breadth: x(i + 2), share: x(i + 3) }).collect(),
+            shoots: (0..nb).map(|k| b0 + 7 * k).map(|i| Shoot { id: v[i].to_bits(), fold: x(i + 1), from: x(i + 2), angle: x(i + 3), length: x(i + 4), girth: x(i + 5), curl: x(i + 6) }).collect(),
         };
         Some((g, end))
     }
@@ -454,6 +587,29 @@ impl Enzyme {
         self.at = (self.at + 0.010 * k * rng.normal()).rem_euclid(1.0);
         self.breadth = (self.breadth * (0.06 * k * rng.normal()).exp()).clamp(0.03, 0.5);
         self.share = (self.share * (0.10 * k * rng.normal()).exp()).clamp(0.05, 20.0);
+    }
+}
+
+impl Shoot {
+    fn mutate(&mut self, k: f64, rng: &mut Rng) {
+        self.fold = (self.fold + 0.10 * k * rng.normal()).clamp(1.0, 9.0);
+        self.from = (self.from + 0.04 * k * rng.normal()).clamp(0.0, 1.0);
+        self.angle = wrap_angle(self.angle + 0.05 * k * rng.normal());
+        self.length = (self.length * (0.10 * k * rng.normal()).exp()).clamp(0.3, 8.0);
+        self.girth = (self.girth * (0.08 * k * rng.normal()).exp()).clamp(0.03, 1.0);
+        self.curl = (self.curl + 0.2 * k * rng.normal()).clamp(-14.0, 14.0);
+    }
+
+    fn random(rng: &mut Rng) -> Shoot {
+        Shoot {
+            id: name(rng),
+            fold: 1.0 + rng.below(4) as f64,
+            from: rng.f(),
+            angle: 0.4 + rng.f(),
+            length: 0.4 + rng.f(),
+            girth: 0.04 * (2.5 * rng.f()).exp(),
+            curl: 1.5 * rng.normal(),
+        }
     }
 }
 
@@ -523,6 +679,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_founders_are_different_species_and_their_young_are_not() {
+        let mut rng = Rng::new(3);
+        let all = Genome::founders();
+        for (i, a) in all.iter().enumerate() {
+            for b in &all[..i] {
+                assert!(a.distance(b) > crate::world::SPECIES, "{:.2}", a.distance(b));
+            }
+            let far = (0..200).filter(|_| a.distance(&a.bud(None, 1.0, &mut rng).genome) > crate::world::SPECIES).count();
+            assert!(far < 10, "{far} of 200 young are strangers to their mother");
+        }
+    }
+
+    #[test]
     fn genomes_survive_encoding() {
         let mut rng = Rng::new(1);
         let mut g = Genome::founder();
@@ -550,6 +719,8 @@ mod tests {
         };
         let (short, long) = (mean(&mut rng, 50), mean(&mut rng, 800));
         assert!(long > short + 8.0, "{short} then {long}");
+        let old = (0..800).fold(Genome::founder(), |g, _| g.bud(None, 1.0, &mut rng).genome);
+        assert!(old.shoots.len() > 3, "{} shoots", old.shoots.len());
     }
 
     #[test]

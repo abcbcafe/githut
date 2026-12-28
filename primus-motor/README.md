@@ -10,9 +10,11 @@ well fed.
 it has learned to tell apart. Zoom into a body and you are looking at the model itself: what each
 cell expects to sense, which one it believes in now, and what it expects next.
 
-**The skin is the genome.** Genes decide which senses and actions there are, what the gut digests and
-what the body is made of. They never say what to do. Everything drawn on the outside of a body
-(stalks, eyespots, jaws, spines, armour, green granules, the colour of the mouth) is a gene.
+**The shape is the genome.** Genes decide how the body is laid out, which senses and actions there
+are, what the gut digests and what the body is made of. They never say what to do. Everything drawn
+on the outside of a body (limbs, stripes, stalks, eyespots, jaws, spines, armour, feet, green
+granules, the colour of the mouth) is a gene, except the tail and the cilia: slim bodies are drawn
+with a tail, wide ones with cilia.
 
 ## Run it
 
@@ -23,13 +25,14 @@ To build it yourself on Arch:
 ```sh
 sudo pacman -S --needed rustup && rustup default stable
 ./build.sh                                   # writes dist/index.html
-cargo test --release                         # 24 tests, about ten seconds
+cargo test --release                         # 26 tests, about ten seconds
 cargo run --release --bin lab -- controls 1500
 ```
 
 The Rust crate has no dependencies. `lab` runs every experiment quoted below: `ecology`, `evolve`,
-`drift`, `garden`, `growth`, `controls`, `rivals`, `compass`, `corridor` and `ceiling`. `lab ark` packs what
-`lab evolve` left behind into `assets/ark.bin`, the genomes the page starts from unless you pick
+`drift`, `garden`, `bodies`, `growth`, `controls`, `rivals`, `compass`, `corridor` and `ceiling`.
+`lab shapes target/shapes.svg` draws what the founders and random mutants grow into. `lab ark` packs
+what `lab evolve` left behind into `assets/ark.bin`, the genomes the page starts from unless you pick
 "the first cells".
 
 ## Data flow, from the screen backwards
@@ -38,12 +41,12 @@ The Rust crate has no dependencies. `lab` runs every experiment quoted below: `e
 |---|---|---|
 | Pixels | instanced discs for bodies, one shader for the terrain | `web/app.js` |
 | Buffers | positions, beliefs, genes, species and terrain, copied out once per frame | `src/web.rs` |
-| Positions in the body | a soft-body layout: cells sit near the states they expect to follow them | `src/body.rs` |
+| Positions in the body | a skeleton grown from the genes, and cells that settle along it | `src/body.rs` |
 | Beliefs | the posterior over hidden states, given sensation and last action | `src/mind.rs` |
 | Hidden states | grown, divided and fused by comparing model evidence | `src/mind.rs` |
 | Slower contexts | the same kind of model again, reading states instead of sensations | `src/context.rs` |
 | Actions | drawn from a softmax over negative expected free energy | `src/plan.rs` |
-| Which sensations and actions there are | a genome: three lists of genes and twenty numbers | `src/genome.rs` |
+| Which sensations and actions there are | a genome: four lists of genes and twenty-six numbers | `src/genome.rs` |
 | Sensations and energy | bodies, metabolism, heredity and species; nothing about minds | `src/world.rs` |
 | What there is to sense and eat | light, currents, rock, vents, scents and three foods | `src/place.rs` |
 
@@ -78,7 +81,7 @@ the inherited beliefs are carried across: known channels keep what was learned, 
 
 ## The space evolution searches
 
-A genome has no fixed length. It holds three lists whose genes can be copied, lost, invented, and
+A genome has no fixed length. It holds four lists whose genes can be copied, lost, invented, and
 exchanged between related bodies that are close together:
 
 - **Senses.** Twelve kinds (taste, slope and strength of a scent, nearest body, its size, light,
@@ -89,13 +92,38 @@ exchanged between related bodies that are close together:
 - **Enzymes.** Each digests what lies near it on a chemistry wheel. Narrow ones do it better, and all
   share one gut.
 
-Twenty single numbers cover the rest: flesh, leaves, armour, spines, jaws, preferred warmth, when and
-how to breed, how much of the mind to pass on, how much to mix and mutate, and the priors of the mind
-(how readily it grows, how hungry it expects to be, how decisive it is).
+- **Shoots.** Each is one order of branching in the body plan: how many arms, how long, how thick, at
+  what angle, how curled. The first grows from the middle. One arm makes a drop, a rod, a worm, a
+  crescent, a ring or a spiral, depending on thickness and curl. Two are mirror images and make a
+  boomerang or a bell. More make a star or a pinwheel. The next shoot grows in pairs on every copy of
+  the one before, so copying one gene turns a star into a feathered star.
+
+Twenty-six single numbers cover the rest: flesh, leaves, armour, spines, jaws, a hold on the ground,
+the space between cells, preferred warmth, when and how to breed, how far to throw the young or
+whether to keep them attached, how much of the mind to pass on, how much to mix and mutate, the
+priors of the mind (how readily it grows, how hungry it expects to be, how decisive it is), and two
+for stripes, which nothing in the world responds to.
 
 The wheel ties it together. Foods, flesh, scents, receptors and enzymes all have a place on it, so
 anything can evolve to smell or eat anything, including its neighbours. On screen it is the colour
 wheel.
+
+## What a shape does
+
+The skeleton is scaled until there is room for just the cells the mind has, so the same plan holds
+from ten cells to a thousand; finer branches appear once there are cells enough. Limbs may be thinner
+than a cell and reach further than the cells do. The cells spread along them, and neighbours in the
+mind tend to become neighbours in the flesh.
+
+The world knows nothing of plans, only of the body that results:
+
+- It eats from, shades and smells of the ground it actually covers. Spread bodies cover more.
+- Width across the direction of travel slows it down, and mass far from the middle slows its turning.
+- The mouth is at the front. A bite can land on any part of a body, so spread ones are easier prey.
+- Bodies push each other where they really touch, so a small one can sit inside a ring. Limbs do not
+  go through rock, and wide bodies do not fit through narrow gaps.
+- A body that holds on to the ground is neither carried off nor pushed around, but hardly moves.
+- Young that stay attached share energy with their mother, in both directions.
 
 ## The world it searches in
 
@@ -106,8 +134,10 @@ dead and the wasteful leave behind. The current carries it and it settles where 
 Leaves live on light but need detritus as fertiliser, and shade each other. Reefs stop bodies, scent
 and current, and small bodies fit through gaps that large ones do not.
 
-Life starts twice, once in the shallows and once at the vents, with the same body and different
-chemistry. In earlier versions it started only in the shallows, and no species came to live mainly on
+Life starts five times: a drop that grazes in the shallows, a worm that lives on mats at the vents, a
+star that holds on to the ground and lives on light and algae, a loose bell that eats detritus and
+algae, and a finned dart with jaws, whose gut takes algae and the green flesh of the stars. They know
+equally little. In earlier versions life started only in the shallows, and no species came to live mainly on
 mats in runs of up to 60,000 ticks. Vents also used to open anywhere. Then the first closures killed
 off the vent-dwellers in most worlds, because nobody could cross the empty deep to the next one.
 
@@ -192,8 +222,11 @@ What to hold against these numbers:
 - A "species" is a cluster: a genome belongs to the first type specimen within a fixed distance.
   Mixing of genes stops at the same distance.
 - Births stop at 240 organisms, and in the page at as many as the machine can carry (80 at least).
-  Dormant spores hatch when fewer than 20
-  are left, and one drifts in every 300 ticks.
+  Dormant spores hatch when fewer than 20 are left, and one drifts in every 300 ticks.
+- Bodies are stiff as far as the world is concerned. The swimming waves and the beating bells are
+  only drawn.
+- A skeleton stops branching at 240 straight pieces, for the computer's sake.
+- Other bodies are sensed as if they were round.
 - Evidence for division and fusion treats all possible successors as equally likely beforehand.
 - The free-energy principle inspires this design; it does not dictate it. Where expected free energy
   comes from, and which of its formulations is the right one, is still argued about (Millidge et al.
@@ -202,7 +235,8 @@ What to hold against these numbers:
 ## Reading the Rust
 
 If you come from Java or Python, this order works: `math.rs` (plain structs and functions) →
-`forward.rs` (one small learner with its test) → `genome.rs` (enums, structs, iterators) → `world.rs` (`step` and `think` are the main loop) →
+`forward.rs` (one small learner with its test) → `genome.rs` (enums, structs, iterators) →
+`body.rs` (geometry, closures) → `world.rs` (`step` and `think` are the main loop) →
 `mind.rs` (`perceive`, then `divide` and `reduce`) → `plan.rs` → `context.rs`.
 
 Cells refer to each other by index into a `Vec`, not by reference. That is the usual Rust answer to

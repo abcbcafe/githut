@@ -37,7 +37,7 @@ svg{width:20px;height:20px;display:block;margin:auto;fill:none;stroke:currentCol
 #panel{background:var(--sheet);overflow-y:auto;padding:20px 22px 28px;scrollbar-width:thin}
 .head{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
 .head h2{font-style:italic}.head button{white-space:nowrap}
-#kin{color:var(--soft);margin:2px 0 12px}
+#kin{color:var(--soft);margin:2px 0 0}#plan{margin:2px 0 12px}
 #dive,#big{width:100%}#big{margin-top:10px;background:var(--slide)}#big:hover{background:var(--line)}
 .facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 10px;margin-top:16px}
 .facts dt{font-size:14px;color:var(--soft);line-height:1.2}
@@ -80,11 +80,11 @@ dialog form{margin-top:22px}
   #panel section{columns:2;column-gap:28px}#panel section>*{break-inside:avoid}#panel h3{margin-top:16px;break-after:avoid}
 }
 @media(max-width:559px){#bar .seg button{padding:0 9px}header p{max-width:none}}
-.tree{display:grid;grid-template-columns:42% minmax(0,1fr);gap:8px;margin-top:8px}
+.tree{display:grid;grid-template-columns:36% minmax(0,1fr);gap:8px;margin-top:8px}
 #tree{width:100%;display:block}
-#names button{display:grid;grid-template-columns:10px minmax(0,1fr);column-gap:8px;align-items:center;width:100%;height:34px;min-height:34px;padding:0 6px;text-align:left;font-size:14px;line-height:1.1;background:none}
+#names button{display:grid;grid-template-columns:28px minmax(0,1fr);column-gap:8px;align-items:center;width:100%;height:34px;min-height:34px;padding:0 6px;text-align:left;font-size:14px;line-height:1.1;background:none}
 #names button:hover{background:var(--line)}#names button:disabled{cursor:default;background:none;color:var(--soft)}
-#names i{width:10px;height:10px;border-radius:50%;grid-row:span 2}
+#names canvas{width:28px;height:28px;grid-row:span 2}
 #names b{font-weight:500;font-style:italic;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #names span{color:var(--soft);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #senses{list-style:none;margin:8px 0 0;padding:0;font-size:15px;line-height:1.4}

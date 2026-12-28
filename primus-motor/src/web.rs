@@ -12,9 +12,10 @@ use crate::place::*;
 use crate::world::*;
 use std::cell::RefCell;
 
-pub const AGENT: usize = 32;
+pub const AGENT: usize = 43;
+pub const LIMB: usize = 6;
 pub const CELL: usize = 10;
-pub const SPECIES_ROW: usize = 14;
+pub const SPECIES_ROW: usize = 20;
 /// After the expected value of each sense: three transitions (cell, probability) and visits.
 pub const FIELD_TAIL: usize = 7;
 
@@ -26,6 +27,7 @@ struct Buffers {
     agents: Vec<f32>,
     cells: Vec<f32>,
     organs: Vec<f32>,
+    limbs: Vec<f32>,
     species: Vec<f32>,
     detail: Vec<f32>,
     fields: Vec<f32>,
@@ -97,7 +99,7 @@ pub extern "C" fn pm_rule(which: u32, value: f32) {
     })
 }
 
-/// 0 scatter food, 1 settle a spore of the first kind, 2 one that acts by dice, 3 pile up rock,
+/// 0 scatter food, 1 settle a spore of one of the first kinds, 2 one that acts by dice, 3 pile up rock,
 /// 4 clear rock away, 5 open a vent.
 #[no_mangle]
 pub extern "C" fn pm_touch(what: u32, x: f32, y: f32) {
@@ -110,8 +112,10 @@ pub extern "C" fn pm_touch(what: u32, x: f32, y: f32) {
             4 => w.place.build(x, y, 3.5, false),
             5 => w.place.vent_at(x, y),
             _ => {
-                let s = w.spore(Genome::founder());
+                let g = if what == 2 { Genome::founder() } else { w.rules.founders[w.rng.below(w.rules.founders.len())].clone() };
+                let s = w.spore(g);
                 (s.x, s.y, s.px, s.py) = (x, y, x, y);
+                s.ground = vec![idx(x as i64, y as i64) as u32];
                 s.dice = what == 2;
             }
         }
@@ -129,11 +133,12 @@ pub extern "C" fn pm_rock(x: f32, y: f32) -> u32 {
 pub extern "C" fn pm_snapshot() {
     with(|app| {
         let App { world: w, out } = app;
-        let Buffers { agents, cells, organs, species, stats, ground, water, .. } = out;
+        let Buffers { agents, cells, organs, limbs, species, stats, ground, water, .. } = out;
         let now = w.tick();
         agents.clear();
         cells.clear();
         organs.clear();
+        limbs.clear();
         let mut total = 0;
         for a in &w.agents {
             let start = (cells.len() / CELL) as f32;
@@ -164,6 +169,12 @@ pub extern "C" fn pm_snapshot() {
             let first_organ = (organs.len() / 4) as f32;
             for s in &g.senses {
                 organs.extend([s.kind as u8 as f32, s.angle as f32, s.tune as f32, s.reach as f32]);
+            }
+            // Pieces of limb: start, course, thickness at both ends.
+            let first_limb = (limbs.len() / LIMB) as f32;
+            let loose = g.t[LOOSE];
+            for (l, w) in m.skeleton.lines.iter().zip(&m.skeleton.thick) {
+                limbs.extend(l.iter().chain(w).map(|x| (loose * x) as f32));
             }
             // The mouth takes the colour of what the gut digests best.
             let best = g.enzymes.iter().max_by(|a, b| a.share.total_cmp(&b.share)).unwrap();
@@ -203,6 +214,17 @@ pub extern "C" fn pm_snapshot() {
                 first_organ,
                 g.senses.len() as f32,
                 a.children as f32,
+                m.form.reach as f32,
+                m.form.slip as f32,
+                g.t[ROOT] as f32,
+                g.t[LOOSE] as f32,
+                g.t[BANDS] as f32,
+                g.t[DYE] as f32,
+                a.tie.map_or(0.0, |t| t.0 as f32),
+                a.tie.map_or(0.0, |t| t.1 as f32),
+                g.shoots[0].fold.round() as f32,
+                first_limb,
+                m.skeleton.lines.len() as f32,
             ]);
         }
 
@@ -214,7 +236,9 @@ pub extern "C" fn pm_snapshot() {
             let all = meals.iter().sum::<f64>().max(1e-9);
             species.extend([s.id as f32, s.parent as f32, s.born as f32, s.seen as f32, s.count as f32, s.peak as f32, s.genome.t[FLESH] as f32, largest as f32]);
             species.extend(meals.map(|m| (m / all) as f32));
-            species.push(0.0);
+            // The body plan of its type specimen, in short.
+            let (first, second) = (s.genome.shoots[0], s.genome.shoots.get(1));
+            species.extend([first.fold.round(), first.girth, first.curl, s.genome.shoots.len() as f64, second.map_or(0.0, |s| s.fold.round()), s.genome.t[ROOT], s.genome.t[LEAF]].map(|x| x as f32));
         }
 
         let p = &w.place;
@@ -315,7 +339,7 @@ pub extern "C" fn pm_inspect(id: u32) -> u32 {
 }
 
 /// 0 agents, 1 cells, 2 world statistics, 3 detail, 4 receptive fields, 5 cells per level,
-/// 6 species, 7 genome of the inspected agent, 8 organs.
+/// 6 species, 7 genome of the inspected agent, 8 organs, 9 limbs.
 #[no_mangle]
 pub extern "C" fn pm_ptr(which: u32) -> *const f32 {
     APP.with(|a| {
@@ -352,7 +376,8 @@ fn buffer(b: &Buffers, which: u32) -> &[f32] {
         5 => &b.levels,
         6 => &b.species,
         7 => &b.genome,
-        _ => &b.organs,
+        8 => &b.organs,
+        _ => &b.limbs,
     }
 }
 
@@ -373,6 +398,7 @@ mod tests {
         assert_eq!(pm_len(0) % AGENT, 0);
         assert_eq!(pm_len(1) % CELL, 0);
         assert_eq!(pm_len(6) % SPECIES_ROW, 0);
+        assert_eq!(pm_len(9) % LIMB, 0);
         assert!(pm_len(0) >= 6 * AGENT);
         let (id, senses, acts, cells) = with(|a| {
             let a = &a.world.agents[0];

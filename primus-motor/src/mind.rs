@@ -10,6 +10,7 @@
 //!
 //! Choosing what to do is in `plan.rs`; slower context levels are in `context.rs`.
 
+use crate::body::{Form, Skeleton};
 use crate::context::{Cx, Level, TAU};
 use crate::forward::Forward;
 use crate::genome::*;
@@ -287,6 +288,8 @@ pub struct Cell {
     pub y: f64,
     pub px: f64,
     pub py: f64,
+    /// The line of the skeleton it gathers around.
+    pub line: usize,
     pub born: u32,
 }
 
@@ -317,6 +320,7 @@ impl Cell {
             y: 0.0,
             px: 0.0,
             py: 0.0,
+            line: 0,
             born: tick,
         }
     }
@@ -460,6 +464,10 @@ pub struct Mind {
     pub(crate) touched: Vec<usize>,
     pub(crate) next_id: u32,
     pub(crate) clock: usize,
+    /// Body plan, grown from the genes for the present number of cells.
+    pub skeleton: Skeleton,
+    pub form: Form,
+    pub(crate) beat: usize,
 }
 
 impl Mind {
@@ -493,6 +501,9 @@ impl Mind {
             touched: Vec::new(),
             next_id: 0,
             clock: 0,
+            skeleton: Skeleton::default(),
+            form: Form::default(),
+            beat: 0,
         }
     }
 
@@ -519,7 +530,7 @@ impl Mind {
         self.forward.len()
     }
 
-    fn blank(&self, id: u32, tick: u32) -> Cell {
+    pub(crate) fn blank(&self, id: u32, tick: u32) -> Cell {
         Cell::blank(id, tick, self.senses(), self.acts())
     }
 
@@ -1018,6 +1029,7 @@ impl Mind {
             index[old] = Some(new);
         }
         let mut child = Mind::new(heir.genome);
+        child.skeleton = Skeleton::grow(&child.genome.shoots, order.len());
         child.prior.ground.n = self.prior.ground.n.min(100.0);
         for (d, from) in heir.senses.iter().enumerate() {
             if let Some(i) = *from {
@@ -1047,10 +1059,10 @@ impl Mind {
                 r.scale(k);
                 r.flux_n = r.flux_n.min(6.0);
             }
-            // Sunflower packing; the body relaxes into its own shape from there.
-            let r = 0.42 * (new as f64).sqrt();
+            // Along the body plan, a little to either side; it relaxes from there.
+            let (x, y) = child.skeleton.seat(new, order.len());
             let a = new as f64 * 2.399_963;
-            (c.x, c.y) = (r * a.cos(), r * a.sin());
+            (c.x, c.y) = (x + 0.2 * a.cos(), y + 0.2 * a.sin());
             (c.px, c.py) = (c.x, c.y);
             child.popularity_total += c.visits;
             child.cells.push(c);

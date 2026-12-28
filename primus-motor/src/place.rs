@@ -403,19 +403,14 @@ impl Place {
     }
 
     /// A body gives off the scent of its flesh.
-    pub fn emit(&mut self, x: f64, y: f64, r: f64, flesh: f64) {
+    pub fn emit(&mut self, ground: &[u32], flesh: f64) {
         let (i, j, f) = bin(flesh);
-        let r = (0.5 * r).max(0.7);
-        let (cx, cy) = (0.5 * x, 0.5 * y);
-        for b in (cy - r).floor() as i64..(cy + r).ceil() as i64 {
-            for a in (cx - r).floor() as i64..(cx + r).ceil() as i64 {
-                if (a as f64 + 0.5 - cx).hypot(b as f64 + 0.5 - cy) <= r {
-                    let k = b.rem_euclid(CH as i64) as usize * CW + a.rem_euclid(CW as i64) as usize;
-                    // Half as much, because two ticks add up before the scent is spread.
-                    self.source[k][i] += 0.35 * (1.0 - f);
-                    self.source[k][j] += 0.35 * f;
-                }
-            }
+        for &k in ground {
+            let (x, y) = (k as usize % W, k as usize / W);
+            let to = &mut self.source[y / 2 * CW + x / 2];
+            // Four patches make a cell of the scent grid. Two ticks add up before it is spread.
+            to[i] += 0.1 * (1.0 - f);
+            to[j] += 0.1 * f;
         }
     }
 
@@ -530,6 +525,16 @@ impl Place {
         self.source.iter_mut().for_each(|s| *s = [0.0; BINS]);
     }
 
+    /// Leave an equal amount on each of some patches of ground.
+    pub fn litter(&mut self, kind: usize, ground: &[u32], amount: f64) {
+        for &k in ground {
+            if !self.rock[k as usize] {
+                let f = &mut self.food[kind][k as usize];
+                *f = (*f + amount as f32).min(2.0);
+            }
+        }
+    }
+
     pub fn drop_food(&mut self, kind: usize, x: f64, y: f64, r: f64, amount: f64) {
         let (food, rock) = (&mut self.food[kind], &self.rock);
         disc(x, y, r, |i| {
@@ -537,6 +542,19 @@ impl Place {
                 food[i] = (food[i] + amount as f32).min(2.0);
             }
         });
+    }
+
+    /// Whether a point is open water, at least `room` from any rock.
+    pub fn open(&self, x: f64, y: f64, room: f64) -> bool {
+        sample(&self.wall, x, y) >= room
+    }
+
+    /// Which way is out of the rock near a point. Zero deep inside and far away.
+    pub fn outward(&self, x: f64, y: f64) -> (f64, f64) {
+        let gx = sample(&self.wall, wrap(x + 1.0, W), y) - sample(&self.wall, wrap(x - 1.0, W), y);
+        let gy = sample(&self.wall, x, wrap(y + 1.0, H)) - sample(&self.wall, x, wrap(y - 1.0, H));
+        let g = gx.hypot(gy);
+        if g < 1e-3 { (0.0, 0.0) } else { (gx / g, gy / g) }
     }
 
     /// Slide a body of radius `r` out of the rock it has run into. Small bodies fit through gaps
@@ -548,15 +566,13 @@ impl Place {
             if d >= need {
                 break;
             }
-            let gx = sample(&self.wall, wrap(x + 1.0, W), y) - sample(&self.wall, wrap(x - 1.0, W), y);
-            let gy = sample(&self.wall, x, wrap(y + 1.0, H)) - sample(&self.wall, x, wrap(y - 1.0, H));
-            let g = gx.hypot(gy);
-            if g < 1e-3 {
+            let (gx, gy) = self.outward(x, y);
+            if (gx, gy) == (0.0, 0.0) {
                 break;
             }
             let push = (need - d).min(1.0);
-            x = wrap(x + push * gx / g, W);
-            y = wrap(y + push * gy / g, H);
+            x = wrap(x + push * gx, W);
+            y = wrap(y + push * gy, H);
         }
         (x, y)
     }

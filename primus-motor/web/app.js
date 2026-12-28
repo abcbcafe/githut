@@ -4,18 +4,20 @@
    wasm step -> pm_snapshot -> flat f32 buffers -> instances -> pixels, and
    pm_inspect -> the panel and the drawing inside one body.
    The strides are the contract with src/web.rs. */
-const W = 288, H = 192, DAY = 900, AGENT = 32, CELL = 10, KIN = 14, EXTRA = 7;
+const W = 288, H = 192, DAY = 900, AGENT = 43, LIMB = 6, CELL = 10, KIN = 20, EXTRA = 7;
 const TICKS_PER_SECOND = 8, INSIDE = 45, NEAREST = 190;
 const A = {id: 0, x: 1, y: 2, h: 3, px: 4, py: 5, ph: 6, r: 7, hue: 8, energy: 9, size: 10, depth: 11, F: 12,
   action: 13, from: 14, count: 15, flags: 16, gen: 17, kind: 18, age: 19, now: 20, parent: 21, states: 22,
-  leaf: 23, shell: 24, spine: 25, bite: 26, mouth: 27, go: 28, organ: 29, organs: 30, young: 31};
+  leaf: 23, shell: 24, spine: 25, bite: 26, mouth: 27, go: 28, organ: 29, organs: 30, young: 31,
+  reach: 32, width: 33, root: 34, loose: 35, bands: 36, dye: 37, tie: 38, slot: 39, arms: 40, limb: 41, limbs: 42};
 /* Senses by number, as in src/genome.rs. */
 const TASTE = 0, SCENT = 1, WHIFF = 2, BODY = 3, BULK = 4, LIGHT = 5, GUT = 6, WARM = 7, FLOW = 8, WALL = 9, PAIN = 10, CLOCK = 11;
 /* Single-number genes: name, size of ten mutations, and how they vary (1 by a factor, 0 by an amount). */
 const TRAITS = [['colour', .15, 0], ['leaf', .4, 0], ['shell', .4, 0], ['spines', .4, 0], ['jaw', .4, 0], ['preferred warmth', .3, 0], ['hardiness', .8, 1],
   ['cells before breeding', .8, 1], ['young at a time', 1, 1], ['energy per child', .6, 1], ['beliefs passed on', 1, 1], ['ticks between broods', 1, 1],
   ['gene mixing', .5, 0], ['mutation rate', 1, 1], ['openness to new sequels', 1, 1], ['readiness to grow', 1.5, 1], ['expected energy', .2, 1],
-  ['tolerance of hunger', .6, 1], ['impatience', .8, 1], ['decisiveness', .8, 1]];
+  ['tolerance of hunger', .6, 1], ['impatience', .8, 1], ['decisiveness', .8, 1],
+  ['hold on the ground', .4, 0], ['how far young are thrown', 1, 1], ['young that stay attached', .4, 0], ['space between cells', .25, 1], ['stripes', 2, 0], ['stripe colour', .3, 0]];
 const FOOD = [['algae', .36], ['detritus', .17], ['mats', .57]], MEALS = ['algae', 'detritus', 'mats', 'flesh', 'light'];
 const $ = id => document.getElementById(id);
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
@@ -34,6 +36,7 @@ function snapshot() {
   view.cells = buffer(1).slice();
   view.stats = buffer(2).slice();
   view.organs = buffer(8).slice();
+  view.limbs = buffer(9).slice();
   view.species = buffer(6).slice();
   view.ground = new Uint8Array(sim.memory.buffer, sim.pm_ground(), W * H * 4);
   view.water = new Uint8Array(sim.memory.buffer, sim.pm_water(), W * H * 4);
@@ -166,7 +169,7 @@ void main(){
   vec3 plasm=night?lch(.36,.08*C,turn):lch(.86,.07*C,turn);
   vec3 c;
   if(kind<.5) c=mix(rim*(night?1.-.35*v.z:1.-.55*v.z),vec3(.86,.05,.10),v.y);
-  else if(kind<1.5) c=mix(plasm,night?lch(.45,.10,.43):lch(.80,.13,.40),v.z*.75);
+  else if(kind<1.5){ c=mix(plasm,night?lch(.45,.10,.43):lch(.80,.13,.40),v.z*.75*(1.-.6*v.y)); c=mix(c,night?lch(.52,.12*C,turn):lch(.72,.13*C,turn),v.y*.8); }
   else if(kind<2.5){
     float good=v.z*.5+.5;
     vec3 body=night?lch(mix(.27,.80,good),.10*C,turn):lch(mix(.58,.985,good),mix(.12,.018,good)*C,turn);
@@ -244,48 +247,108 @@ function pose(o, t) {
   const x = a[o + A.px] + near(a[o + A.x] - a[o + A.px], W) * t, y = a[o + A.py] + near(a[o + A.y] - a[o + A.py], H) * t;
   return {x: cam.x + near(x - cam.x, W), y: cam.y + near(y - cam.y, H), h: a[o + A.ph] + near(a[o + A.h] - a[o + A.ph], 2 * Math.PI) * t};
 }
-/* Contexts are tissue too: a body that carries them is swollen, with room between its cells. */
-const swell = o => Math.min(1.42, Math.sqrt(view.agents[o + A.count] / Math.max(1, view.agents[o + A.states])));
+/* Contexts are tissue too: a body that carries them is swollen, with a little more room between its cells. */
+const swell = o => Math.min(1.15, Math.sqrt(view.agents[o + A.count] / Math.max(1, view.agents[o + A.states])));
 const HAIRS = [SCENT, WARM, FLOW, WALL], EYES = [BODY, BULK, LIGHT];
+/* Bodies bend as they move: slim ones swim in waves, wide ones beat like a bell. For the eye only; the
+   world knows them as stiff. Seen from inside they hold nearly still. */
+function limber(o, clock) {
+  const a = view.agents, k = swell(o), L = a[o + A.reach], wide = a[o + A.width], root = a[o + A.root];
+  const wag = calm.matches ? 0 : clamp(.25 + .5 * a[o + A.go], 0, 2) * (1 - .75 * root) * (cam.s > INSIDE ? .3 : 1), phase = clock * (3 + 4 * wag) + a[o];
+  const wave = .2 * clamp(1.15 - wide, 0, .6) * Math.min(L, 9) * wag, beat = .09 * clamp(wide - 1.05, 0, 1) * wag, q = Math.sin(phase);
+  const bend = (x, y) => { x *= k; y *= k; const u = (L - x) / (2 * L); return [x * (1 - .5 * beat * q), y * (1 + beat * q * u * 2) + wave * u * Math.sin(phase - u * 6)]; };
+  return {bend, wag, phase, k};
+}
+/* The part of a body that sticks out most in a direction. */
+function perch(o, w) {
+  const a = view.agents, c = view.cells, u = Math.cos(w), v = Math.sin(w), from = a[o + A.from];
+  let best = -1e9, at = [0, 0];
+  for (let i = 0; i < a[o + A.states]; i++) { const x = c[(from + i) * CELL], y = c[(from + i) * CELL + 1], m = x * u + y * v - .6 * Math.abs(y * u - x * v); if (m > best) { best = m; at = [x, y]; } }
+  for (let i = 0, k = a[o + A.limb] * LIMB, l = view.limbs; i < a[o + A.limbs]; i++, k += LIMB) { const x = l[k] + l[k + 2], y = l[k + 1] + l[k + 3], m = x * u + y * v - .6 * Math.abs(y * u - x * v) - .2; if (m > best) { best = m; at = [x, y]; } }
+  return at;
+}
+/* Which cells are at the surface and which way is out, found once per tick for the bodies in view. */
+const hides = new Map(); let hided = -1;
+function hide(o) {
+  const a = view.agents, c = view.cells, id = a[o], from = a[o + A.from], n = a[o + A.states], R = (.62 * a[o + A.loose] * 1.55) ** 2;
+  if (hided !== tick()) { hides.clear(); hided = tick(); }
+  let out = hides.get(id);
+  if (out) return out;
+  hides.set(id, out = []);
+  for (let i = 0; i < n; i++) {
+    const x = c[(from + i) * CELL], y = c[(from + i) * CELL + 1]; let u = 0, v = 0;
+    for (let j = 0; j < n; j++) { const dx = x - c[(from + j) * CELL], dy = y - c[(from + j) * CELL + 1], d = dx * dx + dy * dy; if (d < R && j !== i) { const q = Math.sqrt(d) + .01; u += dx / q; v += dy / q; } }
+    const m = Math.hypot(u, v);
+    if (m > 1.1) out.push(i, u / m, v / m); else if (n < 3) out.push(i, Math.cos(i * 3.1 + 1), Math.sin(i * 3.1 + 1));
+  }
+  return out;
+}
 function drawAgent(o, x, y, h, t, clock) {
   const a = view.agents, c = view.cells, hue = a[o + A.hue], flags = a[o + A.flags], plain = flags & 16 ? 1 : 0, bitten = flags & 4 ? .9 : 0;
-  const ch = Math.cos(h), sh = Math.sin(h), from = a[o + A.from], n = a[o + A.count], R = a[o + A.r];
-  const leaf = a[o + A.leaf], shell = a[o + A.shell], spine = a[o + A.spine], bite = a[o + A.bite], px = R * cam.s;
-  const k_ = swell(o), wag = calm.matches ? 0 : clamp(.3 + .5 * a[o + A.go], 0, 2), phase = clock * (3 + 5 * wag) + a[o];
+  const ch = Math.cos(h), sh = Math.sin(h), from = a[o + A.from], n = a[o + A.count], R = a[o + A.r], reach = a[o + A.reach];
+  const leaf = a[o + A.leaf], shell = a[o + A.shell], spine = a[o + A.spine], bite = a[o + A.bite], root = a[o + A.root], loose = a[o + A.loose], close = cam.s > 13 || R * cam.s > 26;
+  const {bend, wag, phase, k: k_} = limber(o, clock);
   const states = a[o + A.states], at = (bx, by, r, kind, u, p, v) => put(x + bx * ch - by * sh, y + bx * sh + by * ch, r, kind, u, p, v, plain);
-  /* Flagellum: a travelling wave behind the body. */
-  let nose = 0, rump = 0;
-  for (let i = 0; i < states; i++) { const k = (from + i) * CELL; if (Math.abs(c[k + 1]) < .7) { nose = Math.max(nose, c[k] * k_); rump = Math.min(rump, c[k] * k_); } }
-  const beads = Math.round(clamp(px * .5 + cam.s * .4, 8, 90)), len = .9 + R * .9;
-  for (let i = beads; i > 0; i--) {
-    const u = i / beads;
-    at(rump - .2 - len * u, Math.sin(phase - u * 7) * u * (.16 + .13 * R) * (.4 + wag * .6), .05 + (.07 + .015 * R) * (1 - u), 0, hue, bitten, shell);
-  }
   const tight = Math.max(1.4 / cam.s, .07) + .13 * shell;
   if (!states) { at(0, 0, .5 + tight, 0, hue, 0, shell); at(0, 0, .5, 1, hue, 0, leaf); return; } /* a spore before its first sensation */
   const body = [];
-  for (let i = 0; i < n; i++) { const k = (from + i) * CELL; body.push(k_ * mix(c[k + 2], c[k], t), k_ * mix(c[k + 3], c[k + 1], t)); }
-  /* What the genome puts on the outside, where the outside happens to be. */
-  if (px > 7) {
-    const skin = w => { const u = Math.cos(w), v = Math.sin(w); let r = 0; for (let i = 0; i < states; i++) { const p = body[2 * i], q = body[2 * i + 1]; if (Math.abs(q * u - p * v) < .6) r = Math.max(r, p * u + q * v); } return r + .42; };
-    const hair = (w, L, r, kind, u, tip) => { const s0 = skin(w), m = Math.max(3, Math.min(9, Math.round(L * cam.s / 3))); for (let i = 0; i <= m; i++) { const e = i / m, q = s0 + L * e, b = w + .05 * Math.sin(phase * .5 + e * 3); at(q * Math.cos(b), q * Math.sin(b), r * (1 - .65 * e), kind, u, bitten, shell); } if (tip) at((s0 + L) * Math.cos(w), (s0 + L) * Math.sin(w), tip, 5, u, 0, 0); };
-    if (spine > .06) { const m = 9 + Math.round(R * 3); for (let i = 0; i < m; i++) hair(2 * Math.PI * (i + .5) / m, .15 + .8 * spine, .1, 0, hue, 0); }
+  for (let i = 0; i < n; i++) { const k = (from + i) * CELL; body.push(...bend(mix(c[k + 2], c[k], t), mix(c[k + 3], c[k + 1], t))); }
+  /* Limbs go on where there are no cells. Each is a string of overlapping discs that thins towards the tip. */
+  const limbs = [];
+  for (let i = 0, k = a[o + A.limb] * LIMB, l = view.limbs; i < a[o + A.limbs]; i++, k += LIMB) {
+    const m = Math.max(1, Math.ceil(Math.hypot(l[k + 2], l[k + 3]) / Math.max(.05 + .25 * Math.min(.9, l[k + 5]), 2.6 / cam.s)));
+    for (let e = 0; e <= m; e++) { const x = l[k] + l[k + 2] * e / m, y = l[k + 1] + l[k + 3] * e / m; limbs.push(...bend(x, y), .1 + .5 * Math.min(.9, mix(l[k + 4], l[k + 5], e / m)), x, y); }
+  }
+  /* The mouth is as far forward as the body goes near its middle line. */
+  let nose = 0, noseY = 0, rump = 0, rumpY = 0;
+  for (let i = 0; i < states; i++) { const k = (from + i) * CELL, u = body[2 * i], v = body[2 * i + 1]; if (Math.abs(c[k + 1]) < .7) { if (u > nose) { nose = u; noseY = v; } if (u < rump) { rump = u; rumpY = v; } } }
+  for (let i = 0; i < limbs.length; i += 5) if (Math.abs(limbs[i + 4]) < .4) { if (limbs[i] + limbs[i + 2] - .42 > nose) { nose = limbs[i] + limbs[i + 2] - .42; noseY = limbs[i + 1]; } if (limbs[i] + .2 < rump) { rump = limbs[i] + .2; rumpY = limbs[i + 1]; } }
+  /* A cord to the mother, for young that stay attached. */
+  const mother = a[o + A.tie] && view.at.get(a[o + A.tie]);
+  if (mother) {
+    const p = pose(mother, t), [mx, my] = bendOf(mother, clock)(...perch(mother, a[o + A.slot])), X = p.x + mx * Math.cos(p.h) - my * Math.sin(p.h), Y = p.y + mx * Math.sin(p.h) + my * Math.cos(p.h);
+    const dx = near(X - x, W), dy = near(Y - y, H), m = Math.ceil(Math.hypot(dx, dy) * 4);
+    for (const [r, kind] of [[.2 + tight, 0], [.2, 1]]) for (let i = 0; i <= m; i++) put(x + dx * i / m, y + dy * i / m, r, kind, hue, 0, 0, plain);
+  }
+  /* What moves it: a tail behind slim bodies, a fringe of cilia around wide ones. Rooted ones have feet. */
+  if (root < .5 && a[o + A.width] < 1.25) {
+    const beads = Math.round(clamp(R * cam.s * .5 + cam.s * .4, 8, 90)), len = (.9 + R * .9) * (1 - root);
+    for (let i = beads; i > 0; i--) { const u = i / beads; at(rump - .2 - len * u, rumpY + Math.sin(phase - 3.5 - u * 7) * u * (.16 + .13 * R) * (.4 + wag * .6), .05 + (.07 + .015 * R) * (1 - u), 0, hue, bitten, shell); }
+  }
+  if (close) {
+    const edge = hide(o), cover = .3 + .2 * k_ + .3 * (loose - 1);
+    const lash = (i, u, v, L, thick, sway) => { const m = Math.max(3, Math.min(Math.ceil(L / thick * 1.6), Math.round(L * cam.s / 3))); for (let e = 0; e <= m; e++) { const f = e / m, q = cover - .05 + L * f, w = sway * f * f; at(body[2 * i] + u * q - v * w, body[2 * i + 1] + v * q + u * w, thick * (1 - .7 * f), 0, hue, bitten, shell); } };
+    for (let e = 0; e < edge.length; e += 3) {
+      const [i, u, v] = [edge[e], edge[e + 1], edge[e + 2]], id = c[(from + i) * CELL + 8];
+      if (spine > .06) lash(i, u, v, .15 + .8 * spine, .1, 0);
+      if (root > .15) lash(i, u, v, .7 * root, .06, .5 * Math.sin(id * 2.4));
+      else if (a[o + A.width] >= 1.25) lash(i, u, v, .5, .045, .22 * Math.sin(phase * 2 - Math.atan2(v, u) * 3));
+    }
+    /* Sense organs sit on whatever sticks out furthest their way. */
+    const organ = w => { const [p, q] = bend(...perch(o, w)); return [p, q, Math.cos(w), Math.sin(w)]; };
+    const hair = (w, L, tip, tune) => { const [p, q, u, v] = organ(w), m = Math.max(3, Math.min(Math.ceil(L * 30), Math.round(L * cam.s / 3))), sway = .06 * Math.sin(phase * .5 + w); for (let i = 0; i <= m; i++) { const e = i / m, l = cover + L * e; at(p + u * l - v * sway * e * L * 4, q + v * l + u * sway * e * L * 4, .05 * (1 - .65 * e), 0, hue, bitten, shell); } if (tip) { const l = cover + L; at(p + u * l - v * sway * L * 4, q + v * l + u * sway * L * 4, .095, 5, tune, 0, 0); } };
     for (let i = 0; i < a[o + A.organs]; i++) {
       const g = (a[o + A.organ] + i) * 4, [kind, angle, tune, far] = view.organs.subarray(g, g + 4), side = Math.abs(near(angle, 2 * Math.PI)), w = clamp(side, .3, Math.PI - .25);
-      if (HAIRS.includes(kind)) for (const m of [-w, w]) hair(m, .25 + .05 * Math.min(far, 12), .05, 0, hue, kind === SCENT ? .085 : 0) ;
-      if (kind === SCENT) for (const m of [-w, w]) { const q = skin(m) + .25 + .05 * Math.min(far, 12); at(q * Math.cos(m), q * Math.sin(m), .095, 5, tune, 0, 0); }
-      if (EYES.includes(kind)) for (const m of [-w, w]) { const q = skin(m) - .06, u = q * Math.cos(m), v = q * Math.sin(m), z = kind === LIGHT ? .13 : .17; at(u, v, z + .05, 0, hue, 0, 1); at(u, v, z, 1, kind === LIGHT ? .22 : hue, 0, 0); at(u * 1.03, v * 1.03, z * .5, 0, hue, 0, 1); }
+      if (HAIRS.includes(kind)) for (const m of [-w, w]) hair(m, .25 + .05 * Math.min(far, 12), kind === SCENT, tune);
+      if (EYES.includes(kind)) for (const m of [-w, w]) { const [p, q, e, f] = organ(m), l = cover - .08, z = kind === LIGHT ? .13 : .17; at(p + e * l, q + f * l, z + .05, 0, hue, 0, 1); at(p + e * l, q + f * l, z, 1, kind === LIGHT ? .22 : hue, 0, 0); at(p + e * (l + .05), q + f * (l + .05), z * .5, 0, hue, 0, 1); }
     }
   }
-  const born = i => Math.min(1, .35 + (c[(from + i) * CELL + 9] + t) / 12);
-  for (let i = 0; i < states; i++) at(body[2 * i], body[2 * i + 1], .3 * born(i) + .2 * k_ + tight, 0, hue, bitten, shell);
+  const born = i => Math.min(1, .35 + (c[(from + i) * CELL + 9] + t) / 12), flesh = i => .3 * born(i) + .2 * k_ + .3 * (loose - 1);
+  for (let i = 0; i < limbs.length; i += 5) at(limbs[i], limbs[i + 1], limbs[i + 2] + tight, 0, hue, bitten, shell);
+  for (let i = 0; i < states; i++) at(body[2 * i], body[2 * i + 1], flesh(i) + tight, 0, hue, bitten, shell);
   /* The mouth has the colour of what it is best at digesting; jaws stand out beside it. */
-  if (bite > .08) for (const m of [-1, 1]) for (let i = 0; i < 7; i++) { const e = i / 6; at(nose + .3 + (.35 + .5 * bite) * e, m * (.34 + .22 * bite) * Math.cos(e * 1.45), (.13 + .06 * bite) * (1 - .7 * e), 0, hue, bitten, 1); }
-  at(nose + .44, 0, .15 + .025 * R + tight * .4, 0, hue, bitten, shell);
-  for (let i = 0; i < states; i++) at(body[2 * i], body[2 * i + 1], .3 * born(i) + .2 * k_, 1, hue, 0, leaf);
-  at(nose + .46, 0, .11 + .02 * R, 5, a[o + A.mouth], 0, 0);
+  if (bite > .08) for (const m of [-1, 1]) for (let i = 0; i < 7; i++) { const e = i / 6; at(nose + .3 + (.35 + .5 * bite) * e, noseY + m * (.34 + .22 * bite) * Math.cos(e * 1.45), (.13 + .06 * bite) * (1 - .7 * e), 0, hue, bitten, 1); }
+  at(nose + .44, noseY, .15 + .025 * R + tight * .4, 0, hue, bitten, shell);
+  /* Stripes: across a long body, in rings around a wide one. */
+  const bands = Math.round(a[o + A.bands]), across = a[o + A.arms] < 3, dyed = mod(hue + a[o + A.dye], 1);
+  const striped = (p, q) => { if (!bands) return false; const u = across ? (p + reach) / (2 * reach) : Math.hypot(p, q) / reach; return Math.floor(u * bands * 2) % 2 === 1; };
+  for (const pass of bands ? [false, true] : [false]) {
+    for (let i = 0; i < limbs.length; i += 5) if (striped(limbs[i + 3], limbs[i + 4]) === pass) at(limbs[i], limbs[i + 1], limbs[i + 2], 1, pass ? dyed : hue, pass ? 1 : 0, leaf);
+    for (let i = 0; i < states; i++) if (striped(c[(from + i) * CELL], c[(from + i) * CELL + 1]) === pass) at(body[2 * i], body[2 * i + 1], flesh(i) - (pass ? .06 : 0), 1, pass ? dyed : hue, pass ? 1 : 0, leaf);
+  }
+  at(nose + .46, noseY, .11 + .02 * R, 5, a[o + A.mouth], 0, 0);
   for (let i = 0; i < states; i++) { const k = (from + i) * CELL; at(body[2 * i], body[2 * i + 1], c[k + 4] * born(i), 2, hue, c[k + 5], c[k + 6]); }
-  if (leaf > .04 && px > 7) for (let i = 0; i < states; i++) for (let j = 0; j < 1 + 3 * leaf; j++) { const w = c[(from + i) * CELL + 8] * 1.7 + j * 2.1; at(body[2 * i] + .4 * Math.cos(w), body[2 * i + 1] + .4 * Math.sin(w), .06 + .06 * leaf, 5, .33, 0, 0); }
+  if (leaf > .04 && close) for (let i = 0; i < states; i++) for (let j = 0; j < 1 + 3 * leaf; j++) { const w = c[(from + i) * CELL + 8] * 1.7 + j * 2.1; at(body[2 * i] + .4 * Math.cos(w), body[2 * i + 1] + .4 * Math.sin(w), .06 + .06 * leaf, 5, .33, 0, 0); }
   for (let i = states; i < n; i++) {
     const k = (from + i) * CELL, on = clamp((c[k + 5] - .05) / .25, 0, 1), w = c[k + 8] * 2.4;
     /* Many contexts share a centre, so granules are scattered around it. */
@@ -293,6 +356,7 @@ function drawAgent(o, x, y, h, t, clock) {
   }
   for (let i = 0; i < states; i++) { const p = c[(from + i) * CELL + 5]; if (p > .08) at(body[2 * i], body[2 * i + 1], Math.max(.75, 7 / cam.s), 4, hue, p, 0); }
 }
+const bendOf = (o, clock) => limber(o, clock).bend;
 /* Specks that show where the water goes. They are not part of the simulation. */
 const motes = Array.from({length: 520}, () => ({x: Math.random() * W, y: Math.random() * H, age: Math.random()}));
 function drift(ticks, hw, hh) {
@@ -322,7 +386,7 @@ function draw(t, clock, ticks) {
   const hw = vw / 2 / cam.s, hh = vh / 2 / cam.s;
   drift(calm.matches ? 0 : Math.min(ticks, 8), hw, hh);
   for (let i = 0; i < view.n; i++) {
-    const o = i * AGENT, p = pose(o, t), m = view.agents[o + A.r] * 2.4 + 2;
+    const o = i * AGENT, p = pose(o, t), m = view.agents[o + A.reach] * 1.3 + 3 + view.agents[o + A.r];
     for (const dx of [-W, 0, W]) for (const dy of [-H, 0, H])
       if (Math.abs(p.x + dx - cam.x) < hw + m && Math.abs(p.y + dy - cam.y) < hh + m) drawAgent(o, p.x + dx, p.y + dy, p.h, t, clock);
   }
@@ -337,19 +401,19 @@ function draw(t, clock, ticks) {
 /* ---------- drawing the inside of one mind ---------- */
 const toScreen = (x, y) => [vw / 2 + (x - cam.x) * cam.s, vh / 2 - (y - cam.y) * cam.s];
 let chosen = null, mind = null, hoverCell = -1, pointer = null, lastSpots = [];
-function drawInk(t) {
+function drawInk(t, clock) {
   pen.setTransform(dpr, 0, 0, dpr, 0, 0);
   pen.clearRect(0, 0, vw, vh);
   lastSpots = [];
   const o = chosen && view.at.get(chosen.id);
   if (o === undefined || o === null) return;
-  const a = view.agents, p = pose(o, t), [sx, sy] = toScreen(p.x, p.y), R = a[o + A.r];
+  const a = view.agents, p = pose(o, t), [sx, sy] = toScreen(p.x, p.y), R = a[o + A.reach], bend = bendOf(o, clock);
   /* Its species, marked wherever it is. */
   if (cam.s < INSIDE) for (let i = 0; i < view.n; i++) {
     const b = i * AGENT;
     if (b === o || a[b + A.kind] !== a[o + A.kind]) continue;
     const q = pose(b, t), [x, y] = toScreen(q.x, q.y);
-    pen.strokeStyle = css(tone.ink, .55); pen.lineWidth = 1.25; pen.beginPath(); pen.arc(x, y, (a[b + A.r] + 1) * cam.s, 0, 7); pen.stroke();
+    pen.strokeStyle = css(tone.ink, .55); pen.lineWidth = 1.25; pen.beginPath(); pen.arc(x, y, (a[b + A.reach] + .8) * cam.s, 0, 7); pen.stroke();
   }
   const inside = clamp((cam.s - INSIDE) / 25, 0, 1);
   if (inside < 1) {
@@ -359,9 +423,9 @@ function drawInk(t) {
   if (!inside || !mind) return;
   const F = mind.stride, S = F - EXTRA;
   const c = view.cells, f = mind.fields, from = a[o + A.from], n = Math.min(a[o + A.states], f.length / F);
-  const ch = Math.cos(p.h), sh = Math.sin(p.h), s = cam.s, spots = lastSpots, k_ = swell(o);
+  const ch = Math.cos(p.h), sh = Math.sin(p.h), s = cam.s, spots = lastSpots;
   for (let i = 0; i < n; i++) {
-    const k = (from + i) * CELL, bx = k_ * mix(c[k + 2], c[k], t), by = k_ * mix(c[k + 3], c[k + 1], t);
+    const k = (from + i) * CELL, [bx, by] = bend(mix(c[k + 2], c[k], t), mix(c[k + 3], c[k + 1], t));
     spots.push(toScreen(p.x + bx * ch - by * sh, p.y + bx * sh + by * ch));
   }
   /* Threads to what it expects next. The lit cell's threads are the live prediction. */
@@ -455,15 +519,26 @@ const bearing = (ahead, left) => Math.abs(ahead) > Math.abs(left) ? (ahead > 0 ?
 
 /* ---------- genes in words ---------- */
 function readGenome(v) {
-  const [ns, na, ne] = v, T = TRAITS.length, id = new Uint32Array(v.buffer, v.byteOffset, v.length), g = {traits: [...v.subarray(3, 3 + T)], senses: [], acts: [], enzymes: []};
-  let i = 3 + T;
+  const [ns, na, ne, nb] = v, T = TRAITS.length, id = new Uint32Array(v.buffer, v.byteOffset, v.length), g = {traits: [...v.subarray(4, 4 + T)], senses: [], acts: [], enzymes: [], shoots: []};
+  let i = 4 + T;
   for (let k = 0; k < ns; k++, i += 7) g.senses.push({id: id[i], kind: v[i + 1], tune: v[i + 2], focus: v[i + 3], angle: v[i + 4], reach: v[i + 5], acuity: v[i + 6]});
   for (let k = 0; k < na; k++, i += 5) g.acts.push({id: id[i], go: v[i + 1], turn: v[i + 2], feed: v[i + 3], bite: v[i + 4]});
   for (let k = 0; k < ne; k++, i += 4) g.enzymes.push({id: id[i], at: v[i + 1], breadth: v[i + 2], share: v[i + 3]});
+  for (let k = 0; k < nb; k++, i += 7) g.shoots.push({id: id[i], fold: Math.round(v[i + 1]), from: v[i + 2], angle: v[i + 3], length: v[i + 4], girth: v[i + 5], curl: v[i + 6]});
+  const [a, b] = g.shoots;
+  g.plan = plan(a.fold, a.girth, a.curl, nb, b?.fold ?? 0, g.traits[20]);
   /* Copied genes can still do much the same thing. */
   const same = {}; g.names = g.acts.map(a => { const n = actName(a); same[n] = (same[n] || 0) + 1; return same[n] > 1 ? `${n} ${same[n]}` : n; });
   g.meals = [...v.subarray(i, i + 5)]; g.digests = [...v.subarray(i + 5, i + 9)];
   return g;
+}
+/* A body plan in words, from its first two shoots. */
+function plan(fold, girth, curl, orders, second, root) {
+  const bend = Math.abs(curl), n = ['', '', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'][fold];
+  const word = fold === 1 ? (bend > 8 ? 'spiral' : bend > 4.4 ? 'ring' : bend > 1.8 ? 'crescent' : girth > .6 ? 'drop' : girth > .25 ? 'rod' : 'worm')
+    : fold === 2 ? (bend > 1.2 ? 'bell' : 'boomerang') : (bend > 1 ? `${n}-armed pinwheel` : `${n}-armed star`);
+  const more = orders < 2 ? '' : second > 2 ? 'feathered ' : orders > 2 ? 'branching ' : 'forked ';
+  return (root > .5 ? 'rooted ' : '') + more + word;
 }
 const whither = w => { const d = Math.abs(near(w, 2 * Math.PI)); return d < .6 ? 'ahead' : d > 2.5 ? 'behind' : near(w, 2 * Math.PI) > 0 ? 'left' : 'right'; };
 function senseName(g) {
@@ -487,7 +562,7 @@ function record() {
   for (let i = 0; i < k.length; i += KIN) {
     const id = k[i]; now.set(id, k[i + 4]);
     if (!kin.has(id)) kin.set(id, {id, parent: k[i + 1], born: k[i + 2], hue: k[i + 6], total: 0});
-    Object.assign(kin.get(id), {seen: k[i + 3], count: k[i + 4], peak: k[i + 5], largest: k[i + 7], meals: [...k.subarray(i + 8, i + 13)]});
+    Object.assign(kin.get(id), {seen: k[i + 3], count: k[i + 4], peak: k[i + 5], largest: k[i + 7], meals: [...k.subarray(i + 8, i + 13)], plan: plan(k[i + 13], k[i + 14], k[i + 15], k[i + 16], k[i + 17], k[i + 18])});
   }
   for (const v of kin.values()) { if (!now.has(v.id)) v.count = 0; v.total += v.count; }
   world.t.push(t); world.pop.push(view.stats[2]); world.census.push(now); thin(world);
@@ -539,6 +614,23 @@ const when = t => `day ${(t / DAY).toFixed(1)}`;
 /* ---------- the tree of life ---------- */
 const LANE = 34, LANES = 11;
 let lanes = [];
+/* A species is shown by its largest living member, head to the right, or by the last one there was. */
+function portrait(c, s) {
+  const o = view.at.get(s.largest), px = Math.round(28 * dpr);
+  if (o !== undefined && (!s.cells || tick() - s.drawn > 40)) {
+    const a = view.agents, from = a[o + A.from];
+    s.cells = Array.from({length: a[o + A.states]}, (_, i) => [view.cells[(from + i) * CELL], view.cells[(from + i) * CELL + 1]]);
+    s.limbs = view.limbs.slice(a[o + A.limb] * LIMB, (a[o + A.limb] + a[o + A.limbs]) * LIMB);
+    s.reach = a[o + A.reach]; s.loose = a[o + A.loose]; s.drawn = tick();
+  }
+  const key = `${s.id} ${s.drawn} ${px} ${dark}`;
+  if (!s.cells || c.dataset.key === key) return;
+  c.dataset.key = key; c.width = c.height = px;
+  const g = c.getContext('2d'), k = .47 * px / Math.max(2.4, s.reach + .3);
+  g.fillStyle = g.strokeStyle = wheel(s.hue); g.lineCap = 'round';
+  for (let i = 0; i < s.limbs.length; i += LIMB) { const [x, y, u, v, w] = s.limbs.subarray(i, i + LIMB); g.lineWidth = Math.max(.2 + Math.min(.9, w), 1.6 / k) * k; g.beginPath(); g.moveTo(px / 2 + x * k, px / 2 - y * k); g.lineTo(px / 2 + (x + u) * k, px / 2 - (y + v) * k); g.stroke(); }
+  for (const [x, y] of s.cells) { g.beginPath(); g.arc(px / 2 + x * k, px / 2 - y * k, Math.max(.45 + .3 * (s.loose - 1), .9 / k) * k, 0, 7); g.fill(); }
+}
 /* The nearest ancestor that has a lane of its own. */
 const stem = (s, shown) => { let p = kin.get(s.parent); for (let i = 0; p && i < 99; i++) { if (shown.has(p.id)) return p; p = kin.get(p.parent); } return null; };
 const diet = m => { const [v, i] = m.map((v, i) => [v, i]).sort((a, b) => b[0] - a[0])[0], n = MEALS[i]; return v < .1 ? 'nothing yet' : v > .75 ? n : `${n} and ${MEALS[m.map((v, i) => [v, i]).sort((a, b) => b[0] - a[0])[1][1]]}`; };
@@ -552,14 +644,15 @@ function tree() {
   const walk = p => { for (const s of pick_.filter(s => (stem(s, shown)?.id ?? 0) === p).sort((a, b) => a.born - b.born)) { lanes.push(s); walk(s.id); } };
   walk(0);
   const box = $('names');
-  while (box.children.length < lanes.length) box.insertAdjacentHTML('beforeend', '<button><i></i><b></b><span></span></button>');
+  while (box.children.length < lanes.length) box.insertAdjacentHTML('beforeend', '<button><canvas></canvas><b></b><span></span></button>');
   while (box.children.length > lanes.length) box.lastChild.remove();
   lanes.forEach((s, i) => {
     const e = box.children[i], text = nameOf(s.id), sub = s.count ? `${whole(s.count)}, ${diet(s.meals)}` : 'extinct';
     e.value = s.id; e.disabled = !s.count;
     if (e.children[1].textContent !== text) e.children[1].textContent = text;
     if (e.children[2].textContent !== sub) e.children[2].textContent = sub;
-    e.children[0].style.background = wheel(s.hue);
+    if (e.title !== s.plan) e.title = s.plan;
+    portrait(e.children[0], s);
   });
   const c = $('tree'), w = c.clientWidth, h = lanes.length * LANE, n = world.t.length;
   c.style.height = h + 'px';
@@ -586,10 +679,13 @@ const facts = (id, rows) => { const d = $(id); while (d.children.length < rows.l
 $('split').innerHTML = '<i></i><i></i>';
 $('meals').innerHTML = '<i></i>'.repeat(5);
 MEALS.forEach((m, i) => $('meals').children[i].style.background = ['var(--alga)', 'var(--rot)', 'var(--mat)', 'var(--stain)', 'var(--sun)'][i]);
-let founder = null;
-const figure = v => v >= 20 ? whole(v) : v >= 1 ? v.toFixed(1) : v.toFixed(2);
+let founders = [];
+/* The first cell that a genome has most in common with. */
+const strange = (g, f) => TRAITS.reduce((d, [, size, ratio], i) => d + Math.min(2, (i ? (ratio ? Math.abs(Math.log(g.traits[i] / f.traits[i])) : Math.abs(g.traits[i] - f.traits[i])) : Math.abs(near(g.traits[0] - f.traits[0], 1))) / size), 0) + 2 * f.shoots.filter(x => !g.shoots.some(y => y.id === x.id)).length;
+const origin = g => founders.reduce((b, f) => strange(g, f) < strange(g, b) ? f : b);
+const figure = v => typeof v === 'string' ? v : v >= 20 ? whole(v) : v >= 1 ? v.toFixed(1) : v.toFixed(2);
 function genes() {
-  const g = mind.genes, own = list => new Set(list.map(x => x.id)), old = own(founder.senses);
+  const g = mind.genes, founder = origin(g), own = list => new Set(list.map(x => x.id)), old = own(founder.senses);
   $('acts').innerHTML = g.names.map(n => `<div class="act"><b>${n}</b><u><i></i></u><span></span></div>`).join('');
   const fresh = g.senses.filter(x => !old.has(x.id));
   $('sensed').textContent = `${g.senses.length}${fresh.length ? `, ${fresh.length} new` : ''}`;
@@ -597,6 +693,9 @@ function genes() {
   for (const x of g.senses) { const n = senseName(x), was = tally.get(n) || [0, false]; tally.set(n, [was[0] + 1, was[1] || !old.has(x.id)]); }
   $('senses').innerHTML = [...tally].map(([n, [k, isNew]]) => `<li${isNew ? ' class="new"' : ''}>${n}${k > 1 ? ` ×${k}` : ''}</li>`).join('');
   const moved_ = TRAITS.map(([name, size, ratio], i) => { const [a, b] = [founder.traits[i], g.traits[i]], d = i ? (ratio ? Math.abs(Math.log(b / a)) : Math.abs(b - a)) / size : 0; return [d, name, a, b]; }).filter(x => x[0] > .3).sort((a, b) => b[0] - a[0]).slice(0, 7);
+  if (founder.plan !== g.plan) moved_.unshift([9, 'body', founder.plan, g.plan]);
+  $('since').textContent = `Changed since the first ${founder.plan}`;
+  $('plan').textContent = `Body plan: ${g.plan}, ${g.shoots.length} ${g.shoots.length === 1 ? 'order' : 'orders'} of branching`;
   $('changed').innerHTML = moved_.length ? moved_.map(([, name, a, b]) => `<div><dt>${name}</dt><dd>${figure(a)} <span aria-label="to">→</span> ${figure(b)}</dd></div>`).join('') : '<div><dt>Nothing much yet. It is close to the first cell.</dt></div>';
 }
 let panelAt = 0;
@@ -617,6 +716,7 @@ function panel(force) {
   const o = view.at.get(chosen.id), a = view.agents, h = lives.get(chosen.id) || {t: [], F: [], n: []};
   if (o === undefined) {
     const next = relative();
+    $('plan').textContent = '';
     $('kin').textContent = `Died on day ${(chosen.seen / DAY + 1).toFixed(0)}, aged ${chosen.age} ticks. ` + (next === null ? 'Its species has ended.' : 'Its species lives on.');
     $('dive').textContent = next === null ? 'Back to world' : 'Follow a relative';
     { chart('cF', h, 'F', 'fnow', v => v.toFixed(1) + ' nats per tick', true); chart('cN', h, 'n', 'nnow', v => whole(v) + ' cells'); }
@@ -625,7 +725,8 @@ function panel(force) {
   chosen.seen = s[0]; chosen.age = a[o + A.age];
   const d = mind.detail, levels = mind.levels;
   if (chosen.read !== chosen.id) { chosen.read = chosen.id; genes(); }
-  $('kin').textContent = a[o + A.flags] & 16 ? 'Perceives and learns, but acts by dice' : a[o + A.gen] ? `No. ${whole(chosen.id)}, generation ${a[o + A.gen]}, child of no. ${whole(a[o + A.parent])}` : `No. ${whole(chosen.id)}, settled as a spore that knew nothing`;
+  const tied = a[o + A.tie] ? '. Still attached to its mother' : '';
+  $('kin').textContent = a[o + A.flags] & 16 ? 'Perceives and learns, but acts by dice' : a[o + A.gen] ? `No. ${whole(chosen.id)}, generation ${a[o + A.gen]}, child of no. ${whole(a[o + A.parent])}${tied}` : `No. ${whole(chosen.id)}, settled as a spore that knew nothing`;
   $('dive').textContent = cam.ts > INSIDE ? 'Step back out' : 'Look inside';
   facts('body', [['Cells', whole(a[o + A.size])], ['Levels', String(a[o + A.depth])], ['Energy', Math.round(a[o + A.energy] * 100) + '%'], ['Age in ticks', whole(a[o + A.age])], ['Young', whole(a[o + A.young])], ['Of its kind', whole(kin.get(a[o + A.kind])?.count ?? 1)]]);
   const eaten = mind.genes.meals, all = eaten.reduce((x, y) => x + y, 0);
@@ -676,8 +777,8 @@ $('dive').onclick = () => {
   if (!view.at.has(chosen.id)) return choose(relative());
   if (cam.ts > INSIDE) { cam.ts = home() * 1.6; }
   else {
-    const R = view.agents[view.at.get(chosen.id) + A.r];
-    cam.ts = clamp(Math.min(vw, vh - (vw < 560 ? 130 : 70)) * .47 / R, 80, NEAREST);
+    const R = view.agents[view.at.get(chosen.id) + A.reach] + .5;
+    cam.ts = clamp(Math.min(vw, vh - (vw < 560 ? 130 : 70)) * .47 / R, 62, NEAREST);
     cam.follow = true;
     if (speed > 1) setSpeed(1);
   }
@@ -691,7 +792,7 @@ const press = (box, value) => { for (const b of box.children) b.setAttribute('ar
 const setSpeed = v => { speed = v; press($('speed'), v); };
 const setTool = v => { tool = v; press($('tool'), v); ink.classList.toggle('aim', v !== 'Look'); };
 for (const [v, label, long] of [[1, '1×', 'Normal speed'], [3, '3×', 'Three times'], [10, '10×', 'Ten times'], [1e4, 'Max', 'As fast as possible']]) $('speed').insertAdjacentHTML('beforeend', `<button value="${v}" id="speed${v}" aria-label="${long}">${label}</button>`);
-for (const [v, long] of [['Look', 'Click to follow an organism'], ['Feed', 'Click to scatter algae'], ['Rock', 'Drag to build a reef, or to clear one away'], ['Vent', 'Click to open a warm vent'], ['Spore', 'Click to settle one of the first cells'], ['Dice', 'Click to settle one that acts at random']]) $('tool').insertAdjacentHTML('beforeend', `<button value="${v}" id="tool${v}" title="${long}">${v}</button>`);
+for (const [v, long] of [['Look', 'Click to follow an organism'], ['Feed', 'Click to scatter algae'], ['Rock', 'Drag to build a reef, or to clear one away'], ['Vent', 'Click to open a warm vent'], ['Spore', 'Click to settle one of the five first cells'], ['Dice', 'Click to settle one that acts at random']]) $('tool').insertAdjacentHTML('beforeend', `<button value="${v}" id="tool${v}" title="${long}">${v}</button>`);
 $('speed').onclick = e => { if (e.target.value) { setSpeed(+e.target.value); setPlay(true); } };
 $('tool').onclick = e => { if (e.target.value) setTool(e.target.value); };
 $('play').onclick = () => setPlay(!playing);
@@ -717,8 +818,13 @@ function under(x, y, slack = 1.2) {
   const wx = cam.x + (x - vw / 2) / cam.s, wy = cam.y - (y - vh / 2) / cam.s, a = view.agents;
   let best = null, least_ = 1e9;
   for (let i = 0; i < view.n; i++) {
-    const o = i * AGENT, d = Math.hypot(near(a[o + A.x] - wx, W), near(a[o + A.y] - wy, H)) - a[o + A.r];
-    if (d < Math.max(slack, 14 / cam.s) && d < least_) { least_ = d; best = a[o]; }
+    const o = i * AGENT, dx = near(wx - a[o + A.x], W), dy = near(wy - a[o + A.y], H), far = Math.max(slack, 14 / cam.s);
+    if (Math.hypot(dx, dy) > a[o + A.reach] + far) continue;
+    /* The nearest cell counts, not the middle: there may be nothing at the middle of a ring. */
+    const u = Math.cos(a[o + A.h]), v = Math.sin(a[o + A.h]), x_ = dx * u + dy * v, y_ = dy * u - dx * v, c = view.cells, from = a[o + A.from];
+    let d = a[o + A.states] ? 1e9 : Math.hypot(dx, dy);
+    for (let k = from * CELL; k < (from + a[o + A.states]) * CELL; k += CELL) d = Math.min(d, Math.hypot(c[k] - x_, c[k + 1] - y_) - .5);
+    if (d < far && d < least_) { least_ = d; best = a[o]; }
   }
   return best;
 }
@@ -839,7 +945,7 @@ function frame(now) {
   const dt = Math.min(.1, (now - last) / 1000 || 0); last = now;
   if (playing) {
     owed = growing ? 1e4 : Math.min(owed + dt * TICKS_PER_SECOND * speed, 1e4);
-    let stepped = false, steps = 0; const begun = performance.now(), until = begun + 14;
+    let stepped = false, steps = 0; const begun = performance.now(), until = begun + (growing ? 45 : 14);
     while (owed >= 1 && performance.now() < until) {
       sim.pm_step(); owed--; steps++; stepped = true;
       if (growing && performance.now() - rushed > 6000) growing = 1;
@@ -858,7 +964,7 @@ function frame(now) {
   cam.s = Math.exp(mix(Math.log(cam.s), Math.log(cam.ts), ease));
   const pull = o !== undefined && cam.follow && cam.s > INSIDE ? 1 - (1 - ease) ** 3 : ease;
   cam.x += near(cam.tx - cam.x, W) * pull; cam.y += near(cam.ty - cam.y, H) * pull;
-  draw(t, now / 1000, playing ? dt * TICKS_PER_SECOND * speed : 0); drawInk(t); panel();
+  draw(t, now / 1000, playing ? dt * TICKS_PER_SECOND * speed : 0); drawInk(t, now / 1000); panel();
   if (hoverCell >= 0 && pointer) hover();
   requestAnimationFrame(frame);
 }
@@ -880,7 +986,8 @@ async function start(saved) {
   glc.addEventListener('webglcontextlost', e => e.preventDefault());
   glc.addEventListener('webglcontextrestored', setupGL);
   setTool('Look');
-  sim.pm_new(1, 1, 0); sim.pm_step(); sim.pm_snapshot(); sim.pm_inspect(buffer(0)[A.id]); founder = readGenome(buffer(7).slice());
+  sim.pm_new(1, 5, 0); sim.pm_step(); sim.pm_snapshot();
+  founders = [0, 1, 2, 3, 4].map(i => { sim.pm_inspect(buffer(0)[i * AGENT]); return readGenome(buffer(7).slice()); });
   if (saved?.from) $('from').value = saved.from;
   begin(saved?.seed ?? 7);
   requestAnimationFrame(frame);

@@ -6,6 +6,7 @@ use crate::genome::*;
 use crate::math::Rng;
 use crate::mind::*;
 use crate::place::*;
+use std::collections::BTreeMap;
 
 /// Energy a cell is made of, and the part of it that comes back when it dies.
 pub const CELL_COST: f64 = 0.15;
@@ -15,7 +16,7 @@ const CELL_YIELD: f64 = 0.1;
 const BURN: f64 = 0.006;
 const MOUTHFUL: f64 = 0.1;
 const BITE: f64 = 0.2;
-const LEAF_GAIN: f64 = 0.06;
+const LEAF_GAIN: f64 = 0.05;
 /// Leaves need what the dead leave behind: detritus used per unit of energy made, and the density
 /// at which they work at half speed.
 const FERTILISER: f64 = 0.3;
@@ -24,6 +25,10 @@ const HALF: f64 = 0.08;
 const YOLK: f64 = 12.0;
 /// How far a drifting body goes per unit of current.
 const DRAG: f64 = 0.25;
+/// How much of the difference in reserves flows between attached bodies per tick.
+const SHARING: f64 = 0.03;
+/// What throwing a child costs per unit of distance.
+const THROW: f64 = 0.02;
 /// Genetic distance beyond which two bodies are called different species and no longer mix.
 pub const SPECIES: f64 = 0.75;
 /// Dormant spores: how many there are, the chance that a newborn's genome replaces one of them, and
@@ -55,7 +60,7 @@ pub struct Rules {
 
 impl Default for Rules {
     fn default() -> Self {
-        Rules { sunlight: 1.0, curiosity: 1.0, growth: true, breeding: true, mutation: 1.0, immortal: false, floor: 20, ceiling: 240, founders: vec![Genome::founder(), Genome::vent_founder()] }
+        Rules { sunlight: 1.0, curiosity: 1.0, growth: true, breeding: true, mutation: 1.0, immortal: false, floor: 20, ceiling: 240, founders: Genome::founders() }
     }
 }
 
@@ -72,8 +77,9 @@ pub struct Organs {
 
 impl Organs {
     fn new(g: &Genome) -> Self {
-        // Armour, weapons, leaves and tolerance all have to be carried around.
-        let frame = 1.0 + 0.25 * g.t[SHELL] + 0.12 * g.t[SPINE] + 0.12 * g.t[JAW] + 0.08 * g.t[LEAF] + 0.3 * (g.t[HARDY] - 0.35);
+        // Armour, weapons, leaves and tolerance all have to be carried around. A body that holds on
+        // to the ground needs less muscle.
+        let frame = 1.0 - 0.15 * g.t[ROOT] + 0.25 * g.t[SHELL] + 0.12 * g.t[SPINE] + 0.12 * g.t[JAW] + 0.08 * g.t[LEAF] + 0.3 * (g.t[HARDY] - 0.35);
         Organs {
             receptors: g.senses.iter().map(|s| receptor(s.tune, s.focus)).collect(),
             tastes: g.senses.iter().map(|s| CHEM.map(|c| match_(c, s.tune, s.focus))).collect(),
@@ -121,6 +127,10 @@ pub struct Agent {
     pub meals: [f64; 5],
     pub children: u32,
     pub peak: usize,
+    /// Patches of ground the body lies on: what it grazes, shades and smells of.
+    pub ground: Vec<u32>,
+    /// The mother it is still attached to, if any, and where on her, as an angle from her heading.
+    pub tie: Option<(u32, f64)>,
 }
 
 impl Agent {
@@ -138,8 +148,56 @@ impl Agent {
     pub fn fraction(&self) -> f64 {
         self.energy / self.capacity()
     }
+    /// Radius of a round body with as many cells.
     pub fn radius(&self) -> f64 {
         0.34 * (self.size() as f64).sqrt() + 0.35
+    }
+    /// Where a point of the body is in the world.
+    pub fn place_of(&self, x: f64, y: f64) -> (f64, f64) {
+        let (c, s) = (self.heading.cos(), self.heading.sin());
+        (wrap(self.x + c * x - s * y, W), wrap(self.y + s * x + c * y, H))
+    }
+    /// How far the body reaches in a direction relative to its heading.
+    fn skin(&self, way: f64) -> f64 {
+        let (c, s) = (way.cos(), way.sin());
+        let near = self.mind.cells.iter().filter(|m| (m.y * c - m.x * s).abs() < 0.5);
+        near.map(|m| m.x * c + m.y * s).fold(0.0, f64::max) + 0.3
+    }
+    fn kin_tied(&self, b: &Agent) -> bool {
+        self.tie.is_some_and(|t| t.0 == b.id) || b.tie.is_some_and(|t| t.0 == self.id)
+    }
+    /// Resistance to being pushed.
+    fn weight(&self) -> f64 {
+        (self.size() as f64 + 1.0) * (1.0 + 10.0 * self.mind.genome.t[ROOT])
+    }
+    /// Come to rest clear of rock, limbs included. Narrow bodies fit through gaps that wide ones
+    /// do not.
+    fn settle_on(&mut self, place: &Place) {
+        let form = self.mind.form;
+        if sample(&place.wall, self.x, self.y) < (form.reach + 0.5).min(8.0) {
+            let (mut px, mut py, mut n) = (0.0, 0.0, 0.0);
+            for m in self.mind.cells.iter().step_by(1 + self.mind.cells.len() / 16) {
+                let (x, y) = self.place_of(m.x, m.y);
+                let deep = 0.4 - sample(&place.wall, x, y);
+                if deep > 0.0 {
+                    let mut out = place.outward(x, y);
+                    if out == (0.0, 0.0) {
+                        // Deep inside: back towards the middle of the body.
+                        let (dx, dy) = (ring(self.x - x, W), ring(self.y - y, H));
+                        let d = dx.hypot(dy).max(1e-3);
+                        out = (dx / d, dy / d);
+                    }
+                    px += deep * out.0;
+                    py += deep * out.1;
+                    n += 1.0;
+                }
+            }
+            if n > 0.0 {
+                self.x = wrap(self.x + px / n, W);
+                self.y = wrap(self.y + py / n, H);
+            }
+        }
+        (self.x, self.y) = place.clear_of_rock(self.x, self.y, self.radius() * form.slip.min(1.0));
     }
     pub fn act(&self) -> Act {
         self.mind.genome.acts[self.action]
@@ -187,6 +245,9 @@ pub struct World {
     next_id: u32,
     next_species: u32,
     pub tally: Tally,
+    /// Which body was last seen on each patch of ground, and in which count.
+    trod: Vec<(u32, u32)>,
+    count: u32,
 }
 
 impl World {
@@ -201,6 +262,8 @@ impl World {
             next_id: 1,
             next_species: 1,
             tally: Tally::default(),
+            trod: vec![(0, 0); W * H],
+            count: 0,
         };
         for i in 0..founders {
             w.spore(w.rules.founders[i % w.rules.founders.len()].clone());
@@ -233,8 +296,35 @@ impl World {
         let mut a = self.hatch(Mind::new(genome), at.0, at.1, 0.9 * YOLK);
         a.parent = a.id;
         a.species = species;
+        self.cover(&mut a);
         self.agents.push(a);
         self.agents.last_mut().unwrap()
+    }
+
+    /// Work out which patches of ground a body lies on.
+    fn cover(&mut self, a: &mut Agent) {
+        self.count += 1;
+        let (trod, now) = (&mut self.trod, self.count);
+        let mut ground = std::mem::take(&mut a.ground);
+        ground.clear();
+        let mut lie = |k: usize| {
+            if trod[k].0 != now {
+                trod[k].0 = now;
+                ground.push(k as u32);
+            }
+        };
+        lie(idx(a.x as i64, a.y as i64));
+        for m in &a.mind.cells {
+            let (x, y) = a.place_of(m.x, m.y);
+            for (dx, dy) in [(-0.2, -0.2), (0.2, -0.2), (-0.2, 0.2), (0.2, 0.2)] {
+                lie(idx((x + dx).floor() as i64, (y + dy).floor() as i64));
+            }
+        }
+        for (x, y) in a.mind.limbs(0.9) {
+            let (x, y) = a.place_of(x, y);
+            lie(idx(x.floor() as i64, y.floor() as i64));
+        }
+        a.ground = ground;
     }
 
     fn hatch(&mut self, mind: Mind, x: f64, y: f64, energy: f64) -> Agent {
@@ -270,6 +360,8 @@ impl World {
             fed: 0.0,
             meals: [0.0; 5],
             children: 0,
+            ground: Vec::new(),
+            tie: None,
         }
     }
 
@@ -317,14 +409,9 @@ impl World {
         let p = &self.place;
         let r = a.radius();
         let mut under = [0.0f64; 3];
-        let mut n = 0.0;
-        disc(a.x, a.y, r, |k| {
-            for (u, f) in under.iter_mut().zip(&p.food) {
-                *u += f[k] as f64;
-            }
-            n += 1.0;
-        });
-        under.iter_mut().for_each(|u| *u /= f64::max(n, 1.0));
+        for (u, f) in under.iter_mut().zip(&p.food) {
+            *u = a.ground.iter().map(|&k| f[k as usize] as f64).sum::<f64>() / a.ground.len() as f64;
+        }
 
         // Every body within the longest reach.
         let senses = &a.mind.genome.senses;
@@ -397,7 +484,7 @@ impl World {
 
         // 2. The place goes on, and acts meet it.
         for a in &self.agents {
-            self.place.emit(a.x, a.y, a.radius(), a.mind.genome.t[FLESH]);
+            self.place.emit(&a.ground, a.mind.genome.t[FLESH]);
         }
         self.place.step(self.rules.sunlight);
         for i in 0..self.agents.len() {
@@ -425,27 +512,33 @@ impl World {
     }
 
     fn act(&mut self, i: usize) {
-        let a = &mut self.agents[i];
+        let mut a = self.agents.swap_remove(i);
         (a.px, a.py, a.ph) = (a.x, a.y, a.heading);
         a.fed = 0.0;
         let act = a.act();
-        a.heading = wrap_angle(a.heading + act.turn);
-        let go = act.go * (1.0 - 0.5 * a.mind.genome.t[SHELL]);
+        let (g, form) = (&a.mind.genome, a.mind.form);
+        // Slim bodies slip through the water; long ones are slow to turn.
+        let go = act.go * (1.0 - 0.5 * g.t[SHELL]) * (1.0 - g.t[ROOT]) / form.slip.sqrt();
+        a.heading = wrap_angle(a.heading + act.turn / form.swing.sqrt());
+        let drag = DRAG * (1.0 - g.t[ROOT]);
+        let leaf = g.t[LEAF];
         let (u, v) = self.place.current(a.x, a.y);
-        let (dx, dy) = (go * a.heading.cos() + DRAG * u, go * a.heading.sin() + DRAG * v);
-        let r = a.radius();
+        let (dx, dy) = (go * a.heading.cos() + drag * u, go * a.heading.sin() + drag * v);
         // Near rock, move in short steps so that nothing is jumped over.
-        let steps = if sample(&self.place.wall, a.x, a.y) > r + go.abs() + 1.5 { 1 } else { go.abs().ceil().max(1.0) as usize };
+        let steps = if sample(&self.place.wall, a.x, a.y) > (form.reach + go.abs() + 1.5).min(9.0) { 1 } else { go.abs().ceil().max(1.0) as usize };
         for _ in 0..steps {
             a.x = wrap(a.x + dx / steps as f64, W);
             a.y = wrap(a.y + dy / steps as f64, H);
-            (a.x, a.y) = self.place.clear_of_rock(a.x, a.y, r);
+            a.settle_on(&self.place);
         }
-        let leaf = a.mind.genome.t[LEAF];
+        self.cover(&mut a);
         if leaf > 0.02 {
-            let canopy = &mut self.place.canopy;
-            disc(a.x, a.y, r, |k| canopy[k] += leaf as f32);
+            a.ground.iter().for_each(|&k| self.place.canopy[k as usize] += leaf as f32);
         }
+        // Back to where it was in the list.
+        self.agents.push(a);
+        let last = self.agents.len() - 1;
+        self.agents.swap(i, last);
         if act.feed > 0.01 {
             self.graze(i, act.feed);
         }
@@ -457,18 +550,14 @@ impl World {
     /// Eat what is underneath, preferring what the gut can use. What it cannot use passes through.
     fn graze(&mut self, i: usize, effort: f64) {
         let a = &mut self.agents[i];
-        let (x, y, r, diet) = (a.x, a.y, a.radius(), a.organs.diet);
-        let mouth = MOUTHFUL * a.mass() * effort * (1.0 - 0.7 * a.mind.genome.t[LEAF]) / (1.0 + 0.4 * a.act().go.abs());
+        let diet = a.organs.diet;
+        let mouth = MOUTHFUL * a.mass() * effort * (1.0 - 0.9 * a.mind.genome.t[LEAF]) / (1.0 + 0.4 * a.act().go.abs());
         let want = mouth.min(a.capacity() - a.energy).max(0.0);
         let mut there = [0.0f64; 3];
-        let mut n = 0.0;
         let food = &mut self.place.food;
-        disc(x, y, r, |k| {
-            for (t, f) in there.iter_mut().zip(food.iter()) {
-                *t += f[k] as f64;
-            }
-            n += 1.0;
-        });
+        for (t, f) in there.iter_mut().zip(food.iter()) {
+            *t = a.ground.iter().map(|&k| f[k as usize] as f64).sum();
+        }
         let appeal: f64 = (0..3).map(|k| diet[k] * there[k]).sum();
         if appeal < 1e-9 {
             return;
@@ -480,21 +569,25 @@ impl World {
                 continue;
             }
             let left = (1.0 - got / there[k]) as f32;
-            disc(x, y, r, |c| food[k][c] *= left);
+            a.ground.iter().for_each(|&c| food[k][c as usize] *= left);
             a.gain(diet[k] * got, k);
             waste += (1.0 - diet[k]) * got;
         }
-        self.place.drop_food(1, x, y, r, waste / n);
+        self.place.litter(1, &a.ground, waste / a.ground.len() as f64);
     }
 
     /// Take a piece out of the body in front of the mouth, whoever it is.
     fn bite(&mut self, i: usize, effort: f64) {
         let a = &self.agents[i];
-        let r = a.radius();
-        let (mx, my) = (a.x + (r + 0.3) * a.heading.cos(), a.y + (r + 0.3) * a.heading.sin());
+        // The mouth is at the front of the body, and bites whatever part of another is there.
+        let (mx, my) = a.place_of(a.mind.form.nose + 0.3, 0.0);
         let prey = (0..self.agents.len()).find(|&j| {
             let b = &self.agents[j];
-            j != i && ring(b.x - mx, W).hypot(ring(b.y - my, H)) < b.radius() + 0.4
+            let (dx, dy) = (ring(mx - b.x, W), ring(my - b.y, H));
+            if j == i || a.kin_tied(b) || dx.hypot(dy) > b.mind.form.reach + 1.5 {
+                return false;
+            }
+            b.ground.iter().any(|&k| ring(mx - (k as usize % W) as f64 - 0.5, W).hypot(ring(my - (k as usize / W) as f64 - 0.5, H)) < 1.2)
         });
         let Some(j) = prey else { return };
         let g = &a.mind.genome;
@@ -517,31 +610,73 @@ impl World {
         self.place.drop_food(1, x, y, 1.0, (taken - eaten + hurt) / 4.0);
     }
 
-    /// Bodies are soft but they do not pass through each other.
+    /// Bodies are soft but they do not pass through each other. Whatever ground two of them share,
+    /// they are pushed off, the smaller one away from the place of contact.
     fn jostle(&mut self) {
-        for i in 0..self.agents.len() {
-            for j in i + 1..self.agents.len() {
-                let (a, b) = (&self.agents[i], &self.agents[j]);
-                let (dx, dy) = (ring(b.x - a.x, W), ring(b.y - a.y, H));
-                if dx.abs() > 30.0 || dy.abs() > 30.0 {
+        self.count += 1;
+        let mut touching: BTreeMap<(usize, usize), (f64, f64, f64)> = BTreeMap::new();
+        for (j, b) in self.agents.iter().enumerate() {
+            for &k in &b.ground {
+                let there = &mut self.trod[k as usize];
+                if there.0 != self.count {
+                    *there = (self.count, j as u32);
                     continue;
                 }
-                let reach = a.radius() + b.radius();
-                let d = dx.hypot(dy).max(1e-3);
-                if d < reach {
-                    let push = 0.35 * (reach - d) / d;
-                    let (ma, mb) = (a.size() as f64 + 1.0, b.size() as f64 + 1.0);
-                    let (ka, kb) = (mb / (ma + mb), ma / (ma + mb));
-                    for (n, k) in [(i, -ka), (j, kb)] {
-                        let a = &mut self.agents[n];
-                        a.x = wrap(a.x + push * k * dx, W);
-                        a.y = wrap(a.y + push * k * dy, H);
-                    }
-                }
+                let t = touching.entry((there.1 as usize, j)).or_default();
+                let (x, y) = ((k as usize % W) as f64 + 0.5, (k as usize / W) as f64 + 0.5);
+                t.0 += 1.0;
+                t.1 += ring(x - b.x, W);
+                t.2 += ring(y - b.y, H);
             }
         }
-        for a in self.agents.iter_mut() {
-            (a.x, a.y) = self.place.clear_of_rock(a.x, a.y, a.radius());
+        for ((i, j), (n, x, y)) in touching {
+            let (a, b) = (&self.agents[i], &self.agents[j]);
+            let apart = (ring(b.x - a.x, W), ring(b.y - a.y, H));
+            // From the contact to the middle of the smaller body, seen as a push on `b`.
+            let small = if a.size() < b.size() { (x / n + apart.0, y / n + apart.1) } else { (-x / n, -y / n) };
+            let (dx, dy) = if small.0.hypot(small.1) > 0.3 { small } else { apart };
+            let push = (0.2 * n.sqrt()).min(0.8) / dx.hypot(dy).max(0.05);
+            self.part(i, j, push * dx, push * dy);
+        }
+        // Attached young hang on to a place on their mother.
+        for i in 0..self.agents.len() {
+            let Some((mother, way)) = self.agents[i].tie else { continue };
+            // Ids only ever grow, and so does the list.
+            let Ok(m) = self.agents.binary_search_by_key(&mother, |a| a.id) else {
+                self.agents[i].tie = None;
+                continue;
+            };
+            let (a, b) = (&self.agents[m], &self.agents[i]);
+            let d = a.skin(way) + b.radius() + 0.4;
+            let (x, y) = a.place_of(d * way.cos(), d * way.sin());
+            let (dx, dy) = (ring(x - b.x, W), ring(y - b.y, H));
+            if dx.hypot(dy) > d + 8.0 {
+                self.agents[i].tie = None;
+                continue;
+            }
+            self.part(m, i, 0.4 * dx, 0.4 * dy);
+            let (a, b) = (&self.agents[m], &self.agents[i]);
+            let flow = SHARING * (a.fraction() - b.fraction()) * a.capacity().min(b.capacity());
+            self.agents[m].energy -= flow;
+            self.agents[i].energy += flow;
+        }
+        for i in 0..self.agents.len() {
+            let mut a = self.agents.swap_remove(i);
+            a.settle_on(&self.place);
+            self.cover(&mut a);
+            self.agents.push(a);
+            let last = self.agents.len() - 1;
+            self.agents.swap(i, last);
+        }
+    }
+
+    /// Move two bodies relative to each other by `(dx, dy)`, the lighter one more.
+    fn part(&mut self, i: usize, j: usize, dx: f64, dy: f64) {
+        let (a, b) = (self.agents[i].weight(), self.agents[j].weight());
+        for (n, k) in [(i, -b / (a + b)), (j, a / (a + b))] {
+            let a = &mut self.agents[n];
+            a.x = wrap(a.x + k * dx, W);
+            a.y = wrap(a.y + k * dy, H);
         }
     }
 
@@ -555,7 +690,7 @@ impl World {
             if leaf > 0.02 {
                 let (sun, canopy, soil) = (&self.place.sun, &self.place.canopy, &mut self.place.food[1]);
                 let (mut light, mut rot, mut n) = (0.0, 0.0, 0.0);
-                disc(a.x, a.y, a.radius(), |k| {
+                a.ground.iter().map(|&k| k as usize).for_each(|k| {
                     light += (sun[k] / canopy[k].max(1.0)) as f64;
                     rot += soil[k] as f64;
                     n += 1.0;
@@ -565,7 +700,7 @@ impl World {
                 let made = made.min((a.capacity() - a.energy).max(0.0)).min(rot / FERTILISER);
                 if made > 0.0 {
                     let left = (1.0 - FERTILISER * made / rot) as f32;
-                    disc(a.x, a.y, a.radius(), |k| soil[k] *= left);
+                    a.ground.iter().for_each(|&k| soil[k as usize] *= left);
                 }
                 a.gain(made, 4);
                 self.place.income += (1.0 - FERTILISER) * made;
@@ -591,7 +726,10 @@ impl World {
                 self.reproduce(i, &mut children);
             }
         }
-        self.agents.append(&mut children);
+        for mut c in children {
+            self.cover(&mut c);
+            self.agents.push(c);
+        }
 
         // Death is running out of energy; what is left of the body becomes detritus.
         let (place, tally) = (&mut self.place, &mut self.tally);
@@ -599,10 +737,7 @@ impl World {
             if a.energy > 0.0 {
                 return true;
             }
-            let r = a.radius() + 0.5;
-            let mut n = 0.0;
-            disc(a.x, a.y, r, |_| n += 1.0);
-            place.drop_food(1, a.x, a.y, r, CELL_COST * a.size() as f64 / f64::max(n, 1.0));
+            place.litter(1, &a.ground, CELL_COST * a.size() as f64 / a.ground.len() as f64);
             if a.bitten > 0.0 {
                 tally.eaten += 1;
             } else {
@@ -618,12 +753,12 @@ impl World {
         let g = &a.mind.genome;
         let keep = ((g.t[LEGACY] * (a.mind.cells.len() as f64).sqrt()) as usize).clamp(2, a.mind.cells.len());
         let energy = g.t[GIFT] * (YOLK + keep as f64);
-        let cost = energy + CELL_COST * keep as f64;
+        let cost = energy + CELL_COST * keep as f64 + THROW * g.t[CAST];
         let brood = (g.t[BROOD].round()).min((0.6 * a.energy / cost).floor()) as usize;
         if brood == 0 {
             return;
         }
-        let (x, y, r, heading, pause) = (a.x, a.y, a.radius(), a.heading, g.t[PAUSE]);
+        let (x, y, r, heading, pause, cast, cling) = (a.x, a.y, a.radius(), a.heading, g.t[PAUSE], g.t[CAST], g.t[CLING]);
         for _ in 0..brood {
             let a = &self.agents[i];
             let g = &a.mind.genome;
@@ -635,9 +770,18 @@ impl World {
             };
             let heir = g.bud(mate, self.rules.mutation, &mut self.rng);
             let mind = a.mind.bud(keep, self.place.tick as u32, heir);
-            let away = heading + std::f64::consts::PI + 0.8 * self.rng.normal();
-            let d = r + 3.0;
-            let (cx, cy) = self.place.clear_of_rock(wrap(x + d * away.cos(), W), wrap(y + d * away.sin(), H), 1.5);
+            // Behind the mother, or thrown anywhere if it is thrown far, but never into rock.
+            let (mut away, mut at) = (heading + std::f64::consts::PI, (x, y));
+            let tied = self.rng.f() < cling;
+            for _ in 0..6 {
+                let way = std::f64::consts::PI + (0.8 + 0.1 * cast) * self.rng.normal();
+                let d = self.agents[i].skin(way) + 1.0 + if tied { 0.0 } else { cast * self.rng.f() };
+                let to = (wrap(x + d * (heading + way).cos(), W), wrap(y + d * (heading + way).sin(), H));
+                if self.place.open(to.0, to.1, 1.0) {
+                    (away, at) = (heading + way, to);
+                    break;
+                }
+            }
             let (parent, mother, generation, dice, mark) = (a.id, a.species, a.generation + 1, a.dice, a.mark);
             let species = self.classify(&mind.genome, mother);
             if self.bank.len() < BANK {
@@ -646,9 +790,10 @@ impl World {
                 let k = self.rng.below(BANK);
                 self.bank[k] = mind.genome.clone();
             }
-            let mut child = self.hatch(mind, cx, cy, energy);
+            let mut child = self.hatch(mind, at.0, at.1, energy);
             (child.parent, child.species, child.generation, child.dice, child.mark) = (parent, species, generation, dice, mark);
             (child.heading, child.ph) = (away, away);
+            child.tie = tied.then(|| (parent, wrap_angle(away - heading)));
             children.push(child);
             self.agents[i].energy -= cost;
             self.agents[i].children += 1;

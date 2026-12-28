@@ -1,7 +1,8 @@
 //! Headless experiments. `cargo run --release --bin lab -- <experiment> [ticks] [directory]`
 //! Each one runs its seeds or conditions on separate threads and prints a table.
 //!
-//! - `ecology`: how the ordinary world is doing, over time
+//! - `ecology`: how the ordinary world is doing, over time (`ecology 4000 2`: with only the third
+//!   kind of founder)
 //! - `evolve`: a long run that saves its genomes to the directory, next to a neutral shadow
 //! - `drift <directory>`: the comparison with that shadow, from the last checkpoint
 //! - `garden`: those genomes (or the ark's) against the founders, in worlds new to both
@@ -9,6 +10,8 @@
 //! - `growth`, `ceiling`: how large a mind gets, in a world and in a bare stream of causes
 //! - `controls`, `rivals`, `compass`, `corridor`: what each part of the theory is worth
 //!   (`controls 1500 evolved` asks it of the ark's genomes instead of the founders)
+//! - `bodies`: the same creatures with different shapes
+//! - `shapes <file.svg>`: what the founders, the ark and random mutants grow into
 
 use primus_motor::genome::*;
 use primus_motor::math::Rng;
@@ -26,7 +29,7 @@ fn main() {
     let what = args.get(1).map_or("ecology", |s| s.as_str());
     let ticks = |default: u64| args.get(2).map_or(default, |s| s.parse().expect("ticks"));
     match what {
-        "ecology" => ecology(ticks(4000)),
+        "ecology" => ecology(ticks(4000), args.get(3).map(|s| s.parse().expect("which founder"))),
         "evolve" => evolve(ticks(100_000), args.get(3).map_or("target/evolved", |s| s.as_str())),
         "drift" => drift(args.get(2).map_or("target/evolved", |s| s.as_str())),
         "growth" => growth(ticks(60_000)),
@@ -37,7 +40,9 @@ fn main() {
         "compass" => compass(ticks(1500)),
         "corridor" => corridors(),
         "ceiling" => ceiling(),
-        _ => eprintln!("unknown experiment {what:?}: use ecology, evolve, drift, garden, ark, growth, ceiling, controls, rivals, compass or corridor"),
+        "bodies" => bodies(ticks(1500)),
+        "shapes" => shapes(args.get(2).map_or("target/shapes.svg", |s| s.as_str())),
+        _ => eprintln!("unknown experiment {what:?}: use ecology, evolve, drift, garden, ark, growth, ceiling, controls, rivals, compass, corridor, bodies or shapes"),
     }
 }
 
@@ -69,9 +74,13 @@ fn mean(x: impl Iterator<Item = f64>) -> f64 {
 }
 
 /// The whole world: does it sustain itself, and what do lineages turn into?
-fn ecology(ticks: u64) {
+fn ecology(ticks: u64, only: Option<usize>) {
     parallel((0..4u64).collect(), |seed| {
-        let mut w = World::new(seed, 40, Rules::default());
+        let mut rules = Rules::default();
+        if let Some(k) = only {
+            rules.founders = vec![rules.founders.swap_remove(k)];
+        }
+        let mut w = World::new(seed, 40, rules);
         let t0 = Instant::now();
         for t in 1..=ticks {
             w.step();
@@ -243,6 +252,48 @@ fn ark(from: &str) {
     println!("assets/ark.bin: {} bytes", bytes.len());
 }
 
+/// Mean and its standard error.
+fn spread(x: &[f64]) -> (f64, f64) {
+    let m = mean(x.iter().copied());
+    (m, (mean(x.iter().map(|x| (x - m).powi(2))) / (x.len() as f64 - 1.0)).sqrt())
+}
+
+/// Is shape more than looks? The same grazers and the same vent-dwellers, alike in every gene but
+/// those for shape, live their lives in the same worlds.
+fn bodies(ticks: u64) {
+    let shoot = |fold, girth, curl| Shoot { id: 1, fold, from: 0.5, angle: 0.0, length: 1.0, girth, curl };
+    let plans = [
+        ("drop", vec![shoot(1.0, 0.9, 0.0)]),
+        ("worm", vec![shoot(1.0, 0.1, 0.0)]),
+        ("ring", vec![shoot(1.0, 0.1, 6.0)]),
+        ("bell", vec![shoot(2.0, 0.2, 1.9)]),
+        ("star", vec![shoot(5.0, 0.16, 0.0)]),
+        ("feathered star", vec![shoot(5.0, 0.1, 0.0), Shoot { from: 0.3, angle: 0.9, length: 0.4, ..shoot(2.0, 0.15, 0.0) }]),
+    ];
+    let homes = [("grazers", Genome::founder()), ("vent-dwellers", Genome::vent_founder())];
+    let seeds = 32u64;
+    let jobs: Vec<_> = (0..homes.len()).flat_map(|h| (0..plans.len()).flat_map(move |p| (0..seeds).map(move |s| (h, p, s)))).collect();
+    let results = parallel(jobs, |(h, p, s)| {
+        let g = Genome { shoots: plans[p].1.clone(), ..homes[h].1.clone() };
+        let mut w = World::new(FRESH + s, 16, Rules { breeding: false, floor: 0, founders: vec![g], ..Rules::default() });
+        let mut lived = 0.0;
+        for _ in 0..ticks {
+            w.step();
+            lived += w.agents.len() as f64 / 16.0;
+        }
+        (h, p, lived)
+    });
+    println!("16 spores without breeding, {seeds} worlds, {ticks} ticks: mean lifetime, and the difference to a drop in the same world");
+    for (h, (home, _)) in homes.iter().enumerate() {
+        for (p, (plan, _)) in plans.iter().enumerate() {
+            let of = |p: usize| results.iter().filter(move |r| r.0 == h && r.1 == p).map(|r| r.2);
+            let (m, se) = spread(&of(p).collect::<Vec<_>>());
+            let (d, sd) = spread(&of(p).zip(of(0)).map(|(a, b)| a - b).collect::<Vec<_>>());
+            println!("{home:14} {plan:15} {m:5.0} ± {se:3.0}   {d:+5.0} ± {sd:3.0}");
+        }
+    }
+}
+
 /// Everything about a genome that can be averaged over a population.
 fn features(g: &Genome) -> Vec<(&'static str, f64)> {
     let mut f: Vec<_> = TRAITS.iter().zip(g.t).skip(1).map(|(t, x)| (t.name, x)).collect();
@@ -257,7 +308,12 @@ fn features(g: &Genome) -> Vec<(&'static str, f64)> {
         ("hardest bite", g.acts.iter().map(|a| a.bite).fold(0.0, f64::max)),
         ("feeds and goes", g.acts.iter().map(|a| a.feed * a.go.abs().min(1.5)).fold(0.0, f64::max)),
         ("upkeep x100", 100.0 * g.upkeep()),
+        ("shoots", g.shoots.len() as f64),
+        ("arms", g.shoots[0].fold.round()),
     ]);
+    // Grown to sixty cells, how far it reaches and how wide it is.
+    let form = Mind::cast(g.clone(), 60).form;
+    f.extend([("reach", form.reach), ("width", form.slip)]);
     f
 }
 
@@ -271,7 +327,7 @@ fn portrait(s: &Species, w: &World) -> String {
         t += &format!("{} {x:.2} ", d.name);
     }
     format!(
-        "species {} from {} n {} meals {} | {}| senses {} acts {} | digests {}",
+        "species {} from {} n {} meals {} | {}| senses {} acts {} | digests {} | shape {}",
         s.id,
         s.parent,
         s.count,
@@ -279,7 +335,8 @@ fn portrait(s: &Species, w: &World) -> String {
         t,
         g.senses.iter().map(|s| format!("{:?}", s.kind)).collect::<Vec<_>>().join(","),
         g.acts.iter().map(|a| format!("({:.1} {:.1} {:.1} {:.1})", a.go, a.turn, a.feed, a.bite)).collect::<Vec<_>>().join(""),
-        [ALGAE, DETRITUS, MAT, g.t[FLESH]].map(|c| format!("{:.2}", g.digests(c))).join("/")
+        [ALGAE, DETRITUS, MAT, g.t[FLESH]].map(|c| format!("{:.2}", g.digests(c))).join("/"),
+        g.shoots.iter().map(|s| format!("({:.0}x at {:.1} angle {:.1} long {:.2} thick {:.2} curl {:.1})", s.fold, s.from, s.angle, s.length, s.girth, s.curl)).collect::<Vec<_>>().join("")
     )
 }
 
@@ -348,10 +405,6 @@ fn controls(ticks: u64, evolved: bool) {
     for (c, (name, ..)) in conditions.iter().enumerate() {
         let of = |c: usize| results.iter().filter(move |r| r.0 == c);
         let r: Vec<_> = of(c).collect();
-        let spread = |x: &[f64]| {
-            let m = mean(x.iter().copied());
-            (m, (mean(x.iter().map(|x| (x - m).powi(2))) / (x.len() as f64 - 1.0)).sqrt())
-        };
         let (m, se) = spread(&r.iter().map(|r| r.1).collect::<Vec<_>>());
         // World by world, because some worlds are kinder than others to everybody.
         let (lost, sl) = spread(&of(0).zip(of(c)).map(|(a, b)| a.1 - b.1).collect::<Vec<_>>());
@@ -473,4 +526,33 @@ fn ceiling() {
     }) {
         println!("{line}");
     }
+}
+
+/// Draw resting bodies: the founders at four sizes, then the ark's genomes, then founders after
+/// two hundred generations of mutation without selection.
+fn shapes(file: &str) {
+    const SIDE: f64 = 26.0;
+    let mut rng = Rng::new(1);
+    let mut all: Vec<(Genome, usize)> = Genome::founders().into_iter().flat_map(|g| [6, 20, 60, 160].map(|n| (g.clone(), n))).collect();
+    all.extend(unpack(include_bytes!("../../assets/ark.bin")).into_iter().step_by(3).map(|g| (g, 25)));
+    all.extend((0..48).map(|i| {
+        let from = Genome::founders()[i % 5].clone();
+        ((0..200).fold(from, |g, _| g.bud(None, 1.0, &mut rng).genome), [15, 25, 40, 80][i % 4])
+    }));
+    let bodies = parallel(all, |(g, n)| Mind::cast(g, n));
+    let across = 10;
+    let mut svg = format!("<svg xmlns='http://www.w3.org/2000/svg' width='1500' viewBox='0 0 {} {}'><rect width='100%' height='100%' fill='#fff'/>", SIDE * across as f64, SIDE * bodies.len().div_ceil(across) as f64);
+    for (i, m) in bodies.iter().enumerate() {
+        let (cx, cy) = (SIDE * ((i % across) as f64 + 0.5), SIDE * ((i / across) as f64 + 0.5));
+        let hue = 360.0 * m.genome.t[FLESH];
+        for (l, w) in m.skeleton.lines.iter().zip(&m.skeleton.thick) {
+            svg += &format!("<path d='M{:.2} {:.2}l{:.2} {:.2}' stroke='hsl({hue:.0} 50% 80%)' stroke-linecap='round' stroke-width='{:.2}'/>", cx + l[0] * m.genome.t[LOOSE], cy - l[1] * m.genome.t[LOOSE], l[2] * m.genome.t[LOOSE], -l[3] * m.genome.t[LOOSE], w[0].min(0.9) + 0.2);
+        }
+        for c in &m.cells {
+            svg += &format!("<circle cx='{:.2}' cy='{:.2}' r='.3' fill='hsl({hue:.0} 60% 55%)'/>", cx + c.x, cy - c.y);
+        }
+        svg += &format!("<circle cx='{:.2}' cy='{cy:.2}' r='.3'/><text x='{:.1}' y='{:.1}' font-size='1.6'>{:.1} {:.2} {:.2}</text>", cx + m.form.nose, cx - 12.0, cy + 12.0, m.form.reach, m.form.slip, m.form.swing);
+    }
+    std::fs::write(file, svg + "</svg>").expect(file);
+    println!("{} bodies in {file}", bodies.len());
 }

@@ -1,26 +1,44 @@
 //! The bridge to the page: a plain C ABI over WebAssembly, no bindings generator.
 //!
-//! JavaScript calls `pm_step`, then `pm_snapshot`, then reads flat `f32` buffers straight out of
-//! linear memory through `pm_ptr` / `pm_len`. The strides below are the whole contract; the
+//! JavaScript calls `pm_step`, then `pm_snapshot`, then reads flat buffers straight out of linear
+//! memory through `pm_ptr` / `pm_len` (32-bit floats) and `pm_ground` / `pm_water` (bytes, four
+//! channels per spot, ready to be textures). The strides below are the whole contract; the
 //! constants at the top of `web/app.js` mirror them.
 
 use crate::context::Level;
+use crate::genome::*;
 use crate::mind::*;
+use crate::place::*;
 use crate::world::*;
 use std::cell::RefCell;
 
-pub const AGENT: usize = 24;
+pub const AGENT: usize = 32;
 pub const CELL: usize = 10;
-pub const FIELD: usize = 20;
+pub const SPECIES_ROW: usize = 14;
+/// After the expected value of each sense: three transitions (cell, probability) and visits.
+pub const FIELD_TAIL: usize = 7;
+
+/// Genomes that evolved in long headless runs (`lab evolve`, then `lab ark`).
+static ARK: &[u8] = include_bytes!("../assets/ark.bin");
+
+#[derive(Default)]
+struct Buffers {
+    agents: Vec<f32>,
+    cells: Vec<f32>,
+    organs: Vec<f32>,
+    species: Vec<f32>,
+    detail: Vec<f32>,
+    fields: Vec<f32>,
+    genome: Vec<f32>,
+    stats: Vec<f32>,
+    levels: Vec<f32>,
+    ground: Vec<u8>,
+    water: Vec<u8>,
+}
 
 struct App {
     world: World,
-    agents: Vec<f32>,
-    cells: Vec<f32>,
-    detail: Vec<f32>,
-    fields: Vec<f32>,
-    stats: Vec<f32>,
-    levels: Vec<f32>,
+    out: Buffers,
 }
 
 thread_local! {
@@ -31,20 +49,31 @@ fn with<R: Default>(f: impl FnOnce(&mut App) -> R) -> R {
     APP.with(|a| a.borrow_mut().as_mut().map(f).unwrap_or_default())
 }
 
+/// The genomes in a file written by the lab.
+pub fn unpack(bytes: &[u8]) -> Vec<Genome> {
+    let v: Vec<f32> = bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+    let mut at = 0;
+    std::iter::from_fn(|| {
+        let (g, n) = Genome::decode(&v[at..])?;
+        at += n;
+        Some(g)
+    })
+    .collect()
+}
+
+/// `evolved` seeds the world from the ark instead of with copies of the first cell.
 #[no_mangle]
-pub extern "C" fn pm_new(seed: u32, founders: u32) {
-    let world = World::new(seed as u64, founders as usize, Rules::default());
-    APP.with(|a| {
-        *a.borrow_mut() = Some(App {
-            world,
-            agents: vec![],
-            cells: vec![],
-            detail: vec![],
-            fields: vec![],
-            stats: vec![],
-            levels: vec![],
-        })
-    });
+pub extern "C" fn pm_new(seed: u32, founders: u32, evolved: u32) {
+    let ark = if evolved > 0 { unpack(ARK) } else { Vec::new() };
+    let mut world = World::new(seed as u64, if ark.is_empty() { founders as usize } else { 0 }, Rules::default());
+    if !ark.is_empty() {
+        for _ in 0..founders {
+            let g = ark[world.rng.below(ark.len())].clone();
+            world.bank.push(g.clone());
+            world.spore(g);
+        }
+    }
+    APP.with(|a| *a.borrow_mut() = Some(App { world, out: Buffers::default() }));
 }
 
 #[no_mangle]
@@ -52,7 +81,7 @@ pub extern "C" fn pm_step() {
     with(|a| a.world.step())
 }
 
-/// 0 sunlight, 1 curiosity, 2 growth, 3 breeding.
+/// 0 sunlight, 1 curiosity, 2 growth, 3 breeding, 4 mutation, 5 how many this machine can carry.
 #[no_mangle]
 pub extern "C" fn pm_rule(which: u32, value: f32) {
     with(|a| {
@@ -61,35 +90,50 @@ pub extern "C" fn pm_rule(which: u32, value: f32) {
             0 => r.sunlight = value.clamp(0.0, 4.0) as f64,
             1 => r.curiosity = value.clamp(0.0, 1.0) as f64,
             2 => r.growth = value > 0.5,
-            _ => r.breeding = value > 0.5,
+            3 => r.breeding = value > 0.5,
+            4 => r.mutation = value.clamp(0.0, 5.0) as f64,
+            _ => r.ceiling = value as usize,
         }
     })
 }
 
-/// 0 scatter nutrient, 1 settle a naive spore, 2 a rival that acts by dice.
+/// 0 scatter food, 1 settle a spore of the first kind, 2 one that acts by dice, 3 pile up rock,
+/// 4 clear rock away, 5 open a vent.
 #[no_mangle]
 pub extern "C" fn pm_touch(what: u32, x: f32, y: f32) {
     with(|a| {
-        if what == 0 {
-            a.world.drop_food(x as f64, y as f64, 5.0, 0.35);
-        } else {
-            a.world.spore();
-            let s = a.world.agents.last_mut().unwrap();
-            s.x = (x as f64).rem_euclid(W as f64);
-            s.y = (y as f64).rem_euclid(H as f64);
-            (s.px, s.py) = (s.x, s.y);
-            s.dice = what == 2;
+        let w = &mut a.world;
+        let (x, y) = (wrap(x as f64, W), wrap(y as f64, H));
+        match what {
+            0 => w.place.drop_food(0, x, y, 5.0, 0.35),
+            3 => w.place.build(x, y, 2.5, true),
+            4 => w.place.build(x, y, 3.5, false),
+            5 => w.place.vent_at(x, y),
+            _ => {
+                let s = w.spore(Genome::founder());
+                (s.x, s.y, s.px, s.py) = (x, y, x, y);
+                s.dice = what == 2;
+            }
         }
     })
+}
+
+/// Is there rock at this point?
+#[no_mangle]
+pub extern "C" fn pm_rock(x: f32, y: f32) -> u32 {
+    with(|a| a.world.place.rock[idx(x.floor() as i64, y.floor() as i64)] as u32)
 }
 
 /// Flatten the world for drawing.
 #[no_mangle]
 pub extern "C" fn pm_snapshot() {
     with(|app| {
-        let App { world: w, agents, cells, stats, .. } = app;
+        let App { world: w, out } = app;
+        let Buffers { agents, cells, organs, species, stats, ground, water, .. } = out;
+        let now = w.tick();
         agents.clear();
         cells.clear();
+        organs.clear();
         let mut total = 0;
         for a in &w.agents {
             let start = (cells.len() / CELL) as f32;
@@ -97,12 +141,12 @@ pub extern "C" fn pm_snapshot() {
             let e = a.fraction();
             // How good each state looks from the present energy, against a typical state.
             let k = ((e * (KN - 1) as f64) as usize).clamp(1, KN - 1);
-            let spread = (m.cells.iter().map(|c| (c.value[k] - m.vbar[k]).powi(2)).sum::<f64>() / m.cells.len().max(1) as f64).sqrt() + 0.5;
+            let spread = (m.cells.iter().map(|c| (c.value[k] - m.vbar[k]).powi(2)).sum::<f32>() / m.cells.len().max(1) as f32).sqrt() + 0.5;
             let base = cells.len();
             for c in &m.cells {
-                let good = ((m.vbar[k] - c.value[k]) / spread).tanh();
+                let good = ((m.vbar[k] - c.value[k]) / spread).tanh() as f64;
                 cells.extend([c.x, c.y, c.px, c.py, 0.3, 0.0, good, 0.0].map(|v| v as f32));
-                cells.extend([c.id as f32, (w.tick as f32 - c.born as f32).max(0.0)]);
+                cells.extend([c.id as f32, (now as f32 - c.born as f32).max(0.0)]);
             }
             for &(s, q) in &m.belief {
                 cells[base + s * CELL + 5] = q as f32;
@@ -112,10 +156,19 @@ pub extern "C" fn pm_snapshot() {
                     let q = level.belief.get(i).copied().unwrap_or(0.0);
                     let r = 0.34 + 0.16 * (l + 1) as f64 + 0.05 * c.visits.sqrt().min(6.0);
                     cells.extend([c.x, c.y, c.px, c.py, r, q, 0.0, (l + 1) as f64].map(|v| v as f32));
-                    cells.extend([c.id as f32, (w.tick as f32 - c.born as f32).max(0.0)]);
+                    cells.extend([c.id as f32, (now as f32 - c.born as f32).max(0.0)]);
                 }
             }
             total += a.size();
+            let g = &m.genome;
+            let first_organ = (organs.len() / 4) as f32;
+            for s in &g.senses {
+                organs.extend([s.kind as u8 as f32, s.angle as f32, s.tune as f32, s.reach as f32]);
+            }
+            // The mouth takes the colour of what the gut digests best.
+            let best = g.enzymes.iter().max_by(|a, b| a.share.total_cmp(&b.share)).unwrap();
+            let bite = g.acts.iter().map(|a| a.bite).fold(0.0, f64::max);
+            let act = a.act();
             let flags = (a.percept.grown > 0) as u32 + 2 * a.percept.stunted as u32 + 4 * (a.bitten > 0.0) as u32 + 8 * (a.fed > 0.0) as u32 + 16 * a.dice as u32;
             agents.extend([
                 a.id as f32,
@@ -126,7 +179,7 @@ pub extern "C" fn pm_snapshot() {
                 a.py as f32,
                 a.ph as f32,
                 a.radius() as f32,
-                m.genome.hue as f32,
+                g.t[FLESH] as f32,
                 e as f32,
                 a.size() as f32,
                 m.depth() as f32,
@@ -136,19 +189,54 @@ pub extern "C" fn pm_snapshot() {
                 (cells.len() / CELL) as f32 - start,
                 flags as f32,
                 a.generation as f32,
-                a.lineage as f32,
-                (w.tick - a.born) as f32,
+                a.species as f32,
+                (now - a.born) as f32,
                 a.percept.free_energy as f32,
                 a.parent as f32,
                 m.cells.len() as f32,
-                0.0,
+                g.t[LEAF] as f32,
+                g.t[SHELL] as f32,
+                g.t[SPINE] as f32,
+                bite.min(1.0) as f32 * (0.4 + 0.6 * g.t[JAW] as f32),
+                best.at as f32,
+                (act.go.abs() + 0.8 * act.turn.abs()) as f32,
+                first_organ,
+                g.senses.len() as f32,
+                a.children as f32,
             ]);
         }
+
+        species.clear();
+        for s in w.species.iter() {
+            let of = || w.agents.iter().filter(|a| a.species == s.id);
+            let largest = of().max_by_key(|a| a.size()).map_or(0, |a| a.id);
+            let meals: [f64; 5] = std::array::from_fn(|k| of().map(|a| a.meals[k]).sum());
+            let all = meals.iter().sum::<f64>().max(1e-9);
+            species.extend([s.id as f32, s.parent as f32, s.born as f32, s.seen as f32, s.count as f32, s.peak as f32, s.genome.t[FLESH] as f32, largest as f32]);
+            species.extend(meals.map(|m| (m / all) as f32));
+            species.push(0.0);
+        }
+
+        let p = &w.place;
+        let byte = |v: f32| (v * 255.0).clamp(0.0, 255.0) as u8;
+        ground.clear();
+        water.clear();
+        for i in 0..W * H {
+            ground.extend([byte(p.food[0][i]), byte(0.8 * p.food[1][i]), byte(p.food[2][i]), byte(0.5 + 0.1 * p.wall[i])]);
+        }
+        for y in 0..H {
+            for x in 0..W {
+                let i = y * W + x;
+                let f = p.flow[(y / 2) * CW + x / 2];
+                water.extend([byte(p.depth[i]), byte(p.warmth[i]), byte(0.5 + 0.7 * f[0]), byte(0.5 + 0.7 * f[1])]);
+            }
+        }
+
         let n = w.agents.len().max(1) as f32;
         stats.clear();
         stats.extend([
-            w.tick as f32,
-            w.light() as f32,
+            now as f32,
+            p.season() as f32,
             w.agents.len() as f32,
             total as f32,
             w.agents.iter().map(|a| a.size()).max().unwrap_or(0) as f32,
@@ -157,22 +245,26 @@ pub extern "C" fn pm_snapshot() {
             w.tally.births as f32,
             w.tally.starved as f32,
             w.tally.eaten as f32,
-            w.tally.record_size as f32,
-            w.tally.record_depth as f32,
+            w.species.iter().filter(|s| s.count > 0).count() as f32,
             w.agents.iter().map(|a| a.generation).max().unwrap_or(0) as f32,
             w.agents.iter().filter(|a| a.dice).count() as f32,
+            w.agents.iter().map(|a| a.mind.genome.senses.len() as f32).sum::<f32>() / n,
         ]);
     })
 }
 
-/// Lay one mind open. Returns 0 if the agent is gone.
+/// Lay one mind and its genome open. Returns 0 if the agent is gone.
 #[no_mangle]
 pub extern "C" fn pm_inspect(id: u32) -> u32 {
     with(|app| {
-        let App { world: w, detail, fields, levels, .. } = app;
+        let App { world: w, out } = app;
+        let Buffers { detail, fields, levels, genome, .. } = out;
         let Some(a) = w.agents.iter().find(|a| a.id == id) else { return 0 };
         let m = &a.mind;
-        let e = a.fraction();
+        *genome = m.genome.encode();
+        genome.extend(a.meals.map(|m| m as f32));
+        genome.extend(CHEM.map(|c| m.genome.digests(c) as f32));
+        genome.extend([m.genome.digests(m.genome.t[FLESH]) as f32, m.genome.upkeep() as f32]);
         detail.clear();
         detail.extend([
             a.percept.free_energy as f32,
@@ -180,8 +272,8 @@ pub extern "C" fn pm_inspect(id: u32) -> u32 {
             -a.percept.accuracy as f32,
             a.percept.saved as f32,
             a.surprise as f32,
-            e as f32,
-            m.genome.setpoint as f32,
+            a.fraction() as f32,
+            m.genome.t[SETPOINT] as f32,
             m.levels.last().map_or(0.0, |l: &Level| l.lbf) as f32,
             m.levels.last().map_or(0, |l| l.cells.len()) as f32,
             a.peak as f32,
@@ -189,7 +281,6 @@ pub extern "C" fn pm_inspect(id: u32) -> u32 {
         for p in &m.prospects {
             detail.extend([p.risk, p.salience, p.novelty, p.future, p.total, p.p].map(|v| v as f32));
         }
-        detail.extend(a.sensed.map(|v| v as f32));
 
         levels.clear();
         levels.push(m.cells.len() as f32);
@@ -198,59 +289,70 @@ pub extern "C" fn pm_inspect(id: u32) -> u32 {
         // Receptive field of every level-0 cell, and the three transitions it expects most.
         fields.clear();
         for c in &m.cells {
-            for d in 0..D {
+            for d in 0..m.senses() {
                 fields.push(c.centre(&m.prior, d) as f32);
             }
-            let mut out: Vec<(usize, f64)> = Vec::new();
+            let mut to: Vec<(usize, f64)> = Vec::new();
             for r in &c.rows {
                 for x in &r.next {
-                    match out.iter_mut().find(|o| o.0 == x.to) {
+                    match to.iter_mut().find(|o| o.0 == x.to) {
                         Some(o) => o.1 += x.n,
-                        None => out.push((x.to, x.n)),
+                        None => to.push((x.to, x.n)),
                     }
                 }
             }
-            let z: f64 = out.iter().map(|o| o.1).sum::<f64>().max(1e-9);
-            out.sort_by(|a, b| b.1.total_cmp(&a.1));
+            let z: f64 = to.iter().map(|o| o.1).sum::<f64>().max(1e-9);
+            to.sort_by(|a, b| b.1.total_cmp(&a.1));
             for k in 0..3 {
-                let (to, n) = out.get(k).copied().unwrap_or((usize::MAX, 0.0));
+                let (to, n) = to.get(k).copied().unwrap_or((usize::MAX, 0.0));
                 fields.push(if n > 0.0 { to as f32 } else { -1.0 });
                 fields.push((n / z) as f32);
             }
             fields.push(c.visits as f32);
-            while fields.len() % FIELD != 0 {
-                fields.push(0.0);
-            }
         }
         1
     })
 }
 
 /// 0 agents, 1 cells, 2 world statistics, 3 detail, 4 receptive fields, 5 cells per level,
-/// 6 nutrient grid.
+/// 6 species, 7 genome of the inspected agent, 8 organs.
 #[no_mangle]
 pub extern "C" fn pm_ptr(which: u32) -> *const f32 {
     APP.with(|a| {
         let a = a.borrow();
         let Some(a) = a.as_ref() else { return std::ptr::null() };
-        buffer(a, which).as_ptr()
+        buffer(&a.out, which).as_ptr()
     })
 }
 
 #[no_mangle]
 pub extern "C" fn pm_len(which: u32) -> usize {
-    with(|a| buffer(a, which).len())
+    with(|a| buffer(&a.out, which).len())
 }
 
-fn buffer(a: &App, which: u32) -> &[f32] {
+/// Algae, detritus, mats, distance to rock.
+#[no_mangle]
+pub extern "C" fn pm_ground() -> *const u8 {
+    APP.with(|a| a.borrow().as_ref().map_or(std::ptr::null(), |a| a.out.ground.as_ptr()))
+}
+
+/// Depth, warmth, current.
+#[no_mangle]
+pub extern "C" fn pm_water() -> *const u8 {
+    APP.with(|a| a.borrow().as_ref().map_or(std::ptr::null(), |a| a.out.water.as_ptr()))
+}
+
+fn buffer(b: &Buffers, which: u32) -> &[f32] {
     match which {
-        0 => &a.agents,
-        1 => &a.cells,
-        2 => &a.stats,
-        3 => &a.detail,
-        4 => &a.fields,
-        5 => &a.levels,
-        _ => &a.world.food,
+        0 => &b.agents,
+        1 => &b.cells,
+        2 => &b.stats,
+        3 => &b.detail,
+        4 => &b.fields,
+        5 => &b.levels,
+        6 => &b.species,
+        7 => &b.genome,
+        _ => &b.organs,
     }
 }
 
@@ -260,19 +362,37 @@ mod tests {
 
     #[test]
     fn buffers_keep_their_strides() {
-        pm_new(1, 12);
+        pm_new(1, 20, 0);
+        for what in 0..6 {
+            pm_touch(what, 40.0 * what as f32, 30.0);
+        }
         for _ in 0..150 {
             pm_step();
         }
         pm_snapshot();
         assert_eq!(pm_len(0) % AGENT, 0);
         assert_eq!(pm_len(1) % CELL, 0);
+        assert_eq!(pm_len(6) % SPECIES_ROW, 0);
         assert!(pm_len(0) >= 6 * AGENT);
-        let id = with(|a| a.world.agents[0].id);
+        let (id, senses, acts, cells) = with(|a| {
+            let a = &a.world.agents[0];
+            (a.id, a.mind.senses(), a.mind.acts(), a.mind.cells.len())
+        });
         assert_eq!(pm_inspect(id), 1);
-        assert_eq!(pm_len(3), 10 + U * 6 + D);
-        assert_eq!(pm_len(4) % FIELD, 0);
+        assert_eq!(pm_len(3), 10 + acts * 6);
+        assert_eq!(pm_len(4), cells * (senses + FIELD_TAIL));
         assert_eq!(pm_inspect(u32::MAX), 0);
-        assert_eq!(pm_len(6), W * H);
+        assert_eq!(with(|a| (a.out.ground.len(), a.out.water.len())), (4 * W * H, 4 * W * H));
+    }
+
+    #[test]
+    fn the_ark_holds_living_genomes() {
+        let ark = unpack(ARK);
+        assert!(ark.len() >= 20, "{} genomes", ark.len());
+        pm_new(2, 40, 1);
+        for _ in 0..300 {
+            pm_step();
+        }
+        assert!(with(|a| a.world.agents.len()) > 15);
     }
 }

@@ -17,15 +17,17 @@
 //! first step uses the full belief. A bounded number of cells is refreshed per tick, so a mind can
 //! grow without slowing down its owner's planning.
 
+use crate::genome::{BETA, PRECISION};
 use crate::math::Rng;
-use crate::mind::{Mind, Obs, Prospect, FORWARD, GENERAL, KN, U};
+use crate::mind::{Mind, Prospect, Values, GENERAL, KN};
 
-/// Cells refreshed per tick in addition to the ones currently believed in.
+/// Cells refreshed per tick in addition to the ones currently believed in: a quarter of them, up to
+/// this many.
 const REFRESH: usize = 14;
 
 /// Policies are sequences. Besides "do u, then whatever the cells suggest", the agent considers
-/// "do u, then keep going forward for this many steps". One step is often too small to make a
-/// difference that any cell can represent; several are not.
+/// "do u, then keep going (with the act this body travels by) for this many steps". One step is
+/// often too small to make a difference that any cell can represent; several are not.
 const STRIDES: [usize; 3] = [2, 5, 12];
 
 /// Position on the energy axis: lower knot and fraction toward the next.
@@ -37,101 +39,130 @@ fn locate(e: f64) -> (usize, f64) {
 }
 
 #[inline]
-fn at(v: &[f64; KN], (i, f): (usize, f64)) -> f64 {
-    v[i] + (v[i + 1] - v[i]) * f
+fn at(v: &Values, (i, f): (usize, f64)) -> f64 {
+    (v[i] + (v[i + 1] - v[i]) * f as f32) as f64
+}
+
+/// exp(-x) for x >= 0 by eight squarings: within 0.2 % where it matters and cheap in bulk.
+#[inline]
+fn fade(x: f32) -> f32 {
+    let mut y = (1.0 - x / 256.0).max(0.0);
+    for _ in 0..8 {
+        y *= y;
+    }
+    y
 }
 
 impl Mind {
     /// An empty body is a surprise that lasts: hunger at zero, for the whole horizon.
     fn death(&self) -> f64 {
-        self.genome.hunger(0.0) / (1.0 - self.genome.horizon)
+        self.genome.hunger(0.0) / (1.0 - self.genome.horizon())
     }
 
     /// Average prospects of a typical state: what an unknown transition is worth.
     fn refresh_typical(&mut self) {
-        let mut v = [0.0; KN];
+        let mut v = [0.0f32; KN];
         let mut nov = 0.0;
         let mut z = 1e-9;
         for c in &self.cells {
+            let w = c.visits as f32;
             for k in 0..KN {
-                v[k] += c.visits * c.value[k];
+                v[k] += w * c.value[k];
             }
             nov += c.visits * c.novelty;
             z += c.visits;
         }
-        self.vbar = v.map(|x| x / z);
+        self.vbar = v.map(|x| x / z as f32);
         self.nbar = nov / z;
     }
 
     /// One Bellman-like backup of the expected free energy at cell `s`, for every energy level.
     fn refresh(&mut self, s: usize, curiosity: f64) {
-        for u in 0..U {
+        let acts = self.acts();
+        for u in 0..acts {
             // The guess only matters while experience is thin, and changes slowly.
             let row = &self.cells[s].rows[u];
             let stale = row.guess.is_empty() || (self.clock + s + 7 * u) % 16 == 0;
-            if stale && row.n < 20.0 * self.genome.beta {
-                let o = self.centre_of(s);
+            if stale && row.n < 20.0 * self.genome.t[BETA] {
+                let o = self.centre_of(s).to_vec();
                 self.cells[s].rows[u].guess = self.guess_top(&o, u);
             }
         }
-        let novelty: [f64; U] = std::array::from_fn(|u| self.novelty(s, u));
         let g = &self.genome;
-        let death = self.death();
-        let mut cost = [[0.0; U]; KN];
-        for u in 0..U {
+        let (beta, precision) = (g.t[BETA], g.t[PRECISION] as f32);
+        let (horizon, death) = (g.horizon() as f32, self.death() as f32);
+        let hunger: Values = std::array::from_fn(|k| g.hunger(k as f64 / (KN - 1) as f64) as f32);
+        // Expected free energy of every act at every energy level, and the least of them.
+        let mut cost = std::mem::take(&mut self.cost);
+        cost.clear();
+        let mut best = [f32::INFINITY; KN];
+        for u in 0..acts {
+            let mut gain = self.novelty(s, u);
             let row = &self.cells[s].rows[u];
-            let z = row.n + g.beta;
-            let w = g.beta / z;
-            let flux = self.flux(s, u);
-            let mut gain = novelty[u] + w * self.nbar;
-            for e in &row.next {
-                gain += e.n / z * self.cells[e.to].novelty;
-            }
+            let z = row.n + beta;
+            let w = beta / z;
+            gain += w * self.nbar;
             let (known, open) = if row.guess.is_empty() { (0.0, w) } else { (w * GENERAL, w * (1.0 - GENERAL)) };
             // Average the successors' values first; interpolation along energy is linear anyway.
-            let mut future = self.vbar.map(|v| open * v);
-            let successors = row.next.iter().map(|e| (e.to, e.n / z)).chain(row.guess.iter().map(|&(to, q)| (to, known * q)));
-            for (to, p) in successors {
-                for (f, v) in future.iter_mut().zip(&self.cells[to].value) {
-                    *f += p * v;
+            let mut future = self.vbar.map(|v| open as f32 * v);
+            for e in &row.next {
+                let p = e.n / z;
+                let c = &self.cells[e.to];
+                gain += p * c.novelty;
+                for k in 0..KN {
+                    future[k] += p as f32 * c.value[k];
                 }
             }
-            for k in 1..KN {
-                let e1 = k as f64 / (KN - 1) as f64 + flux;
-                cost[k][u] = if e1 <= 0.0 {
-                    death
-                } else {
-                    g.hunger(e1.min(1.0)) - curiosity * gain + g.horizon * at(&future, locate(e1))
-                };
+            for &(to, q) in &row.guess {
+                let (p, v) = ((known * q) as f32, &self.cells[to].value);
+                for k in 0..KN {
+                    future[k] += p * v[k];
+                }
+            }
+            let flux = (self.flux(s, u) * (KN - 1) as f64) as f32;
+            let gain = (curiosity * gain) as f32;
+            let mut row: Values = [death; KN];
+            for (k, c) in row.iter_mut().enumerate().skip(1) {
+                let x = k as f32 + flux;
+                if x > 0.0 {
+                    let i = (x as usize).min(KN - 2);
+                    let f = (x - i as f32).min(1.0);
+                    *c = hunger[i] + (hunger[i + 1] - hunger[i]) * f - gain + horizon * (future[i] + (future[i + 1] - future[i]) * f);
+                }
+            }
+            for k in 0..KN {
+                best[k] = best[k].min(row[k]);
+            }
+            cost.push(row);
+        }
+        let (mut z, mut m) = ([0.0f32; KN], [0.0f32; KN]);
+        for row in &cost {
+            for k in 0..KN {
+                let p = fade(precision * (row[k] - best[k]));
+                z[k] += p;
+                m[k] += p * row[k];
             }
         }
-        let precision = g.precision;
         let v = &mut self.cells[s].value;
-        v[0] = death;
-        for k in 1..KN {
-            let best = cost[k].iter().cloned().fold(f64::INFINITY, f64::min);
-            let (mut z, mut m) = (0.0, 0.0);
-            for &c in &cost[k] {
-                let gap = precision * (c - best);
-                if gap < 15.0 {
-                    let p = (-gap).exp();
-                    z += p;
-                    m += p * c;
-                }
-            }
-            v[k] = m / z;
+        for k in 0..KN {
+            v[k] = m[k] / z[k];
         }
+        v[0] = death;
+        self.cost = cost;
     }
 
-    /// Expected free energy of walking straight on from an imagined sensation, for each stride.
-    pub fn stride(&mut self, mut o: Obs, mut energy: f64, curiosity: f64) -> [f64; STRIDES.len()] {
+    /// Expected free energy of travelling on from an imagined sensation, for each stride.
+    pub fn stride(&mut self, mut o: Vec<f32>, mut energy: f64, curiosity: f64) -> [f64; STRIDES.len()] {
         let death = self.death();
-        let horizon = self.genome.horizon;
+        let horizon = self.genome.horizon();
+        let gait = self.gait;
         let mut out = [death; STRIDES.len()];
+        let mut next = Vec::with_capacity(o.capacity());
         let (mut paid, mut discount, mut k) = (0.0, 1.0, 0);
         for step in 1..=STRIDES[STRIDES.len() - 1] {
-            let (next, flux) = self.forward[FORWARD].predict(&o);
-            o = next.map(|x| x.clamp(-1.0, 1.0));
+            let flux = self.forward[gait].predict(&o, &mut next);
+            std::mem::swap(&mut o, &mut next);
+            o.iter_mut().for_each(|x| *x = x.clamp(-1.0, 1.0));
             energy += flux;
             if energy <= 0.0 {
                 break;
@@ -141,9 +172,9 @@ impl Mind {
             if step == STRIDES[k] {
                 let p = locate(energy);
                 let (mut value, mut gain) = (0.0, 0.0);
-                for (s, q) in self.place(&o, FORWARD, step as f64) {
+                for (s, q) in self.place(&o, gait, step as f64) {
                     value += q * at(&self.cells[s].value, p);
-                    gain += q * (self.novelty(s, FORWARD) + self.cells[s].novelty);
+                    gain += q * (self.novelty(s, gait) + self.cells[s].novelty);
                 }
                 // What is learned on the way, taking the far end as typical of it.
                 let learned = curiosity * gain * (1.0 - discount) / (1.0 - horizon);
@@ -162,7 +193,7 @@ impl Mind {
         for i in 0..self.belief.len() {
             let s = self.belief[i].0;
             // Successors first, so that news travels back to where the agent stands.
-            for u in 0..U {
+            for u in 0..self.acts() {
                 if let Some(e) = self.cells[s].rows[u].next.iter().max_by(|a, b| a.n.total_cmp(&b.n)) {
                     let to = e.to;
                     if i == 0 {
@@ -172,19 +203,21 @@ impl Mind {
             }
             self.refresh(s, curiosity);
         }
-        for _ in 0..REFRESH {
+        for _ in 0..(self.cells.len() / 4).clamp(3, REFRESH) {
             let s = rng.below(self.cells.len());
             self.refresh(s, curiosity);
         }
 
         let death = self.death();
-        let horizon = self.genome.horizon;
-        let beta = self.genome.beta;
-        let mut prospects = [Prospect::default(); U];
+        let horizon = self.genome.horizon();
+        let beta = self.genome.t[BETA];
+        let acts = self.acts();
+        let mut prospects = vec![Prospect::default(); acts];
         self.pred.clear();
         self.pred.resize(self.cells.len(), 0.0);
+        let now: Vec<f32> = self.last.iter().map(|&x| x as f32).collect();
         #[allow(clippy::needless_range_loop)]
-        for u in 0..U {
+        for u in 0..acts {
             let out = &mut prospects[u];
             let mut unknown = 0.0;
             let mut novelty = 0.0;
@@ -204,7 +237,6 @@ impl Mind {
                     self.pred[e.to] += q * e.n / z;
                 }
             }
-            let now = self.last;
             for (to, g) in self.guess_top(&now, u) {
                 if self.pred[to] == 0.0 {
                     self.touched.push(to);
@@ -240,10 +272,11 @@ impl Mind {
         }
 
         // Score the longer policies with the forward model and sum them into their first action.
-        let mut scores = [[f64::INFINITY; 1 + STRIDES.len()]; U];
-        for u in 0..U {
+        let mut scores = vec![[f64::INFINITY; 1 + STRIDES.len()]; acts];
+        for u in 0..acts {
             scores[u][0] = prospects[u].total;
-            let (next, flux) = self.forward[u].predict(&self.last);
+            let mut next = Vec::new();
+            let flux = self.forward[u].predict(&now, &mut next);
             let known = prospects[u].risk - curiosity * (prospects[u].salience + prospects[u].novelty);
             for (i, tail) in self.stride(next, energy + flux, curiosity).into_iter().enumerate() {
                 let g = known + horizon * tail;
@@ -255,8 +288,8 @@ impl Mind {
             }
         }
         let best = scores.iter().flatten().cloned().fold(f64::INFINITY, f64::min);
-        let w: [f64; U] =
-            std::array::from_fn(|u| scores[u].iter().map(|g| (-self.genome.precision * (g - best)).exp()).sum());
+        let precision = self.genome.t[PRECISION];
+        let w: Vec<f64> = scores.iter().map(|s| s.iter().map(|g| (-precision * (g - best)).exp()).sum()).collect();
         let z: f64 = w.iter().sum();
         for (p, w) in prospects.iter_mut().zip(&w) {
             p.p = w / z;

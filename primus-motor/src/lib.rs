@@ -1,9 +1,11 @@
 pub mod body;
 pub mod context;
 pub mod forward;
+pub mod genome;
 pub mod math;
 pub mod mind;
+pub mod place;
 pub mod plan;
 pub mod trials;
-pub mod world;
 pub mod web;
+pub mod world;

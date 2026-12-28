@@ -3,77 +3,135 @@
 //! the prior on transitions that no cell has experienced yet, so that having learned in one place
 //! that turning left swings a smell to the right, an agent expects it everywhere.
 
-use crate::mind::{Obs, D};
+use crate::mind::Obs;
 
-const X: usize = D + 1;
-const Y: usize = D + 1;
 /// Forgetting per sample: a lawful but drifting world.
 const KEEP: f64 = 0.999;
 
 #[derive(Clone)]
 pub struct Forward {
-    /// Predicts each sensory channel, then energy flux, from the channels and a constant.
-    m: [[f64; X]; Y],
+    /// Number of senses. Rows and columns `0..d` are senses; `d` is the constant input and, among
+    /// the outputs, energy flux.
+    d: usize,
+    /// Weights, one row of `d + 1` per output.
+    m: Vec<f64>,
+    /// The same weights by column, in the layout that predicts fastest.
+    fast: Vec<f32>,
     /// Posterior covariance of the weights, up to the noise scale.
-    p: [[f64; X]; X],
+    p: Vec<f64>,
     /// Residual variance per output.
-    pub var: [f64; Y],
+    pub var: Vec<f64>,
     pub n: f64,
 }
 
-fn design(o: &Obs) -> [f64; X] {
-    std::array::from_fn(|i| if i < D { o[i] } else { 1.0 })
+/// Four-lane length of a sensation with its constant input.
+fn padded(d: usize) -> usize {
+    (d + 1).div_ceil(4) * 4
+}
+
+fn dot(a: &[f64], b: &[f64]) -> f64 {
+    a.iter().zip(b).map(|(a, b)| a * b).sum()
 }
 
 impl Forward {
     /// Before any experience: things stay as they are, and nothing costs or feeds.
-    pub fn new() -> Self {
-        Forward {
-            m: std::array::from_fn(|i| std::array::from_fn(|j| (i == j && i < D) as u8 as f64)),
-            p: std::array::from_fn(|i| std::array::from_fn(|j| (i == j) as u8 as f64)),
-            var: std::array::from_fn(|i| if i < D { 0.08 } else { 1e-4 }),
-            n: 0.0,
+    pub fn new(d: usize) -> Self {
+        let x = d + 1;
+        let unit = |i: usize| (i % (x + 1) == 0) as u8 as f64;
+        let mut m: Vec<f64> = (0..x * x).map(unit).collect();
+        m[x * x - 1] = 0.0;
+        let var = (0..x).map(|i| if i < d { 0.08 } else { 1e-4 }).collect();
+        let mut f = Forward { d, m, fast: vec![0.0; x * padded(d)], p: (0..x * x).map(unit).collect(), var, n: 0.0 };
+        f.transpose();
+        f
+    }
+
+    fn transpose(&mut self) {
+        let (x, k) = (self.d + 1, padded(self.d));
+        for i in 0..x {
+            for j in 0..x {
+                self.fast[j * k + i] = self.m[i * x + j] as f32;
+            }
         }
     }
 
-    pub fn predict(&self, o: &Obs) -> (Obs, f64) {
-        let x = design(o);
-        let y = |i: usize| -> f64 { (0..X).map(|j| self.m[i][j] * x[j]).sum() };
-        (std::array::from_fn(y), y(D))
+    /// The same knowledge for a body whose sense `i` used to be sense `from[i]`.
+    pub fn through(&self, from: &[Option<usize>]) -> Forward {
+        let mut f = Forward::new(from.len());
+        let (x, old) = (f.d + 1, self.d + 1);
+        let origin = |i: usize| if i < from.len() { from[i] } else { Some(self.d) };
+        for i in 0..x {
+            for j in 0..x {
+                if let (Some(a), Some(b)) = (origin(i), origin(j)) {
+                    f.p[i * x + j] = self.p[a * old + b];
+                    f.m[i * x + j] = self.m[a * old + b];
+                    // Two copies of one sense say the same thing; neither may count it twice.
+                    let copies = (0..from.len()).filter(|&k| from[k] == Some(b)).count().max(1) as f64;
+                    f.m[i * x + j] /= if j < f.d { copies } else { 1.0 };
+                }
+            }
+            if let Some(a) = origin(i) {
+                f.var[i] = self.var[a];
+            }
+            f.p[i * x + i] = f.p[i * x + i].max(0.02);
+        }
+        f.n = self.n.min(200.0);
+        f.transpose();
+        f
     }
 
-    pub fn flux(&self, o: &Obs) -> f64 {
-        self.m[D][D] + (0..D).map(|j| self.m[D][j] * o[j]).sum::<f64>()
+    fn design(&self, o: &[f64]) -> Vec<f64> {
+        let mut x = Vec::with_capacity(self.d + 1);
+        x.extend_from_slice(o);
+        x.push(1.0);
+        x
+    }
+
+    /// The next sensation and energy flux. `next` may hold anything; it is overwritten, with zeros
+    /// after the last sense so that it can be scanned four at a time.
+    pub fn predict(&self, o: &[f32], next: &mut Vec<f32>) -> f64 {
+        let k = padded(self.d);
+        next.clear();
+        next.extend_from_slice(&self.fast[self.d * k..]);
+        for (x, column) in o[..self.d].iter().zip(self.fast.chunks_exact(k)) {
+            for (y, m) in next.chunks_exact_mut(4).zip(column.chunks_exact(4)) {
+                for i in 0..4 {
+                    y[i] += x * m[i];
+                }
+            }
+        }
+        std::mem::take(&mut next[self.d]) as f64
+    }
+
+    pub fn flux(&self, o: &[f32]) -> f64 {
+        let row = &self.m[self.d * (self.d + 1)..];
+        row[self.d] + row.iter().zip(o).map(|(m, &o)| m * o as f64).sum::<f64>()
     }
 
     /// Exact conjugate update (recursive least squares).
     pub fn learn(&mut self, o: &Obs, next: &Obs, flux: f64) {
-        let x = design(o);
-        let px: [f64; X] = std::array::from_fn(|i| (0..X).map(|j| self.p[i][j] * x[j]).sum());
-        let s = KEEP + (0..X).map(|i| x[i] * px[i]).sum::<f64>();
+        let n = self.d + 1;
+        let x = self.design(o);
+        let px: Vec<f64> = self.p.chunks_exact(n).map(|row| dot(row, &x)).collect();
+        let s = KEEP + dot(&x, &px);
         self.n = (self.n + 1.0).min(1000.0);
         let k = 1.0 / (self.n + 4.0);
-        for i in 0..Y {
-            let y = if i < D { next[i] } else { flux };
-            let e = y - (0..X).map(|j| self.m[i][j] * x[j]).sum::<f64>();
-            for j in 0..X {
-                self.m[i][j] += e * px[j] / s;
+        for (i, row) in self.m.chunks_exact_mut(n).enumerate() {
+            let y = if i < self.d { next[i] } else { flux };
+            let e = y - dot(row, &x);
+            for (m, p) in row.iter_mut().zip(&px) {
+                *m += e * p / s;
             }
             self.var[i] += k * (e * e / s - self.var[i]);
         }
-        for i in 0..X {
-            for j in 0..X {
+        for (i, row) in self.p.chunks_exact_mut(n).enumerate() {
+            for (p, q) in row.iter_mut().zip(&px) {
                 // Keep the prior's worth of uncertainty in directions never excited.
-                self.p[i][j] = (self.p[i][j] - px[i] * px[j] / s) / KEEP;
+                *p = (*p - px[i] * q / s) / KEEP;
             }
-            self.p[i][i] = self.p[i][i].min(1.0);
+            row[i] = row[i].min(1.0);
         }
-    }
-}
-
-impl Default for Forward {
-    fn default() -> Self {
-        Self::new()
+        self.transpose();
     }
 }
 
@@ -81,25 +139,33 @@ impl Default for Forward {
 mod tests {
     use super::*;
     use crate::math::Rng;
-    use crate::mind::*;
+
+    fn taught() -> Forward {
+        let mut rng = Rng::new(2);
+        let mut f = Forward::new(3);
+        for _ in 0..60 {
+            let a = 6.283 * rng.f();
+            let turn = |a: f64| vec![0.0, a.cos(), a.sin()];
+            f.learn(&turn(a), &turn(a - 0.7), -0.002);
+        }
+        f
+    }
 
     #[test]
     fn learns_that_turning_rotates_the_smell() {
-        let mut rng = Rng::new(2);
-        let mut f = Forward::new();
-        for _ in 0..60 {
-            let a = 6.283 * rng.f();
-            let turn = |a: f64| {
-                let mut o = [0.0; D];
-                (o[SMELL_AHEAD], o[SMELL_SIDE]) = (a.cos(), a.sin());
-                o
-            };
-            f.learn(&turn(a), &turn(a - 0.7), -0.002);
-        }
-        let mut o = [0.0; D];
-        o[SMELL_AHEAD] = 1.0;
-        let (p, flux) = f.predict(&o);
-        assert!((p[SMELL_AHEAD] - 0.7f64.cos()).abs() < 0.03 && (p[SMELL_SIDE] + 0.7f64.sin()).abs() < 0.03, "{p:?}");
+        let mut p = Vec::new();
+        let flux = taught().predict(&[0.0, 1.0, 0.0], &mut p);
+        assert!((p[1] - 0.7f32.cos()).abs() < 0.03 && (p[2] + 0.7f32.sin()).abs() < 0.03, "{p:?}");
         assert!((flux + 0.002).abs() < 2e-4);
+    }
+
+    #[test]
+    fn knowledge_survives_a_change_of_senses() {
+        // The first sense is lost, a new one appears in front, and one is duplicated.
+        let f = taught().through(&[None, Some(2), Some(1), Some(1)]);
+        let mut p = Vec::new();
+        f.predict(&[0.3, 0.0, 1.0, 1.0], &mut p);
+        assert!((p[0] - 0.3).abs() < 1e-6, "an unknown sense stays as it is: {p:?}");
+        assert!((p[1] + 0.7f32.sin()).abs() < 0.03 && (p[2] - 0.7f32.cos()).abs() < 0.03, "{p:?}");
     }
 }

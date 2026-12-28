@@ -1,13 +1,18 @@
 # Primus motor
 
 An artificial life simulator in which the only thing that moves anything is free energy. Organisms
-perceive, learn, grow, act and die on a plate of algae. None of them has a reward, a fitness score
-or a behaviour script. Each one carries a generative model of its sensations and keeps the free
-energy of that model low. Its one innate preference is to find itself well fed.
+perceive, learn, grow, act, breed and die among algae, reefs, currents and warm vents. None of them
+has a reward, a fitness score or a behaviour script. Each one carries a generative model of its
+sensations and keeps the free energy of that model low. Its one innate preference is to find itself
+well fed.
 
 **The body is the mind.** Every cell you see is one hidden state of the organism's model, a situation
 it has learned to tell apart. Zoom into a body and you are looking at the model itself: what each
 cell expects to sense, which one it believes in now, and what it expects next.
+
+**The skin is the genome.** Genes decide which senses and actions there are, what the gut digests and
+what the body is made of. They never say what to do. Everything drawn on the outside of a body
+(stalks, eyespots, jaws, spines, armour, green granules, the colour of the mouth) is a gene.
 
 ## Run it
 
@@ -18,34 +23,37 @@ To build it yourself on Arch:
 ```sh
 sudo pacman -S --needed rustup && rustup default stable
 ./build.sh                                   # writes dist/index.html
-cargo test --release                         # 12 tests, a few seconds
+cargo test --release                         # 24 tests, about ten seconds
 cargo run --release --bin lab -- controls 1500
 ```
 
-The Rust crate has no dependencies. `lab` also runs `ecology`, `growth`, `rivals`, `compass`,
-`corridor` and `ceiling`.
+The Rust crate has no dependencies. `lab` runs every experiment quoted below: `ecology`, `evolve`,
+`drift`, `garden`, `growth`, `controls`, `rivals`, `compass`, `corridor` and `ceiling`. `lab ark` packs what
+`lab evolve` left behind into `assets/ark.bin`, the genomes the page starts from unless you pick
+"the first cells".
 
 ## Data flow, from the screen backwards
 
 | What is needed | Comes from | File |
 |---|---|---|
-| Pixels | instanced discs and an algae shader, from flat `f32` buffers | `web/app.js` |
-| Buffers | positions, beliefs, values and expectations, copied out once per frame | `src/web.rs` |
+| Pixels | instanced discs for bodies, one shader for the terrain | `web/app.js` |
+| Buffers | positions, beliefs, genes, species and terrain, copied out once per frame | `src/web.rs` |
 | Positions in the body | a soft-body layout: cells sit near the states they expect to follow them | `src/body.rs` |
 | Beliefs | the posterior over hidden states, given sensation and last action | `src/mind.rs` |
 | Hidden states | grown, divided and fused by comparing model evidence | `src/mind.rs` |
 | Slower contexts | the same kind of model again, reading states instead of sensations | `src/context.rs` |
 | Actions | drawn from a softmax over negative expected free energy | `src/plan.rs` |
-| Sensations and energy | a world that knows physics and nothing about minds | `src/world.rs` |
+| Which sensations and actions there are | a genome: three lists of genes and twenty numbers | `src/genome.rs` |
+| Sensations and energy | bodies, metabolism, heredity and species; nothing about minds | `src/world.rs` |
+| What there is to sense and eat | light, currents, rock, vents, scents and three foods | `src/place.rs` |
 
 One tick, forwards: `world` senses → `perceive` (infer, maybe grow, learn) → `divide` → `reduce` →
 `act` → `world` moves, feeds, burns energy.
 
 ## The model
 
-It is an infinite hidden Markov model with actions. There are nine continuous sensors (food
-underfoot, smell of food in three channels, nearest body in three, light, change in own energy) and
-six actions (rest, forward, left, right, feed, dash).
+It is an infinite hidden Markov model with actions. The first cells have nine continuous sensors and
+six actions; their descendants have whatever their genes say.
 
 **Perception.** `F = complexity - accuracy`. At the optimum this equals `-ln p(o)`, which is what the
 panel plots.
@@ -64,64 +72,128 @@ panel plots.
 where a look would settle where you are, try what would teach you something. All in nats, with no
 weights between the terms.
 
-**Heredity.** A well-fed body buds off a child with a small, softened copy of its best-supported
-beliefs and slightly mutated priors. Selection does the rest.
+**Heredity.** A well-fed body buds off children, each with a small, softened copy of its
+best-supported beliefs and a mutated genome. When a child has a sense or an action its mother lacked,
+the inherited beliefs are carried across: known channels keep what was learned, new ones start blank.
+
+## The space evolution searches
+
+A genome has no fixed length. It holds three lists whose genes can be copied, lost, invented, and
+exchanged between related bodies that are close together:
+
+- **Senses.** Twelve kinds (taste, slope and strength of a scent, nearest body, its size, light,
+  warmth, current, rock, pain, gut, an inner clock), each with its own tuning, angle, reach and
+  acuity. Every sense costs energy.
+- **Actions.** Any mixture of moving, turning, feeding and biting. What an action is good for is not
+  written anywhere; each mind has to find out.
+- **Enzymes.** Each digests what lies near it on a chemistry wheel. Narrow ones do it better, and all
+  share one gut.
+
+Twenty single numbers cover the rest: flesh, leaves, armour, spines, jaws, preferred warmth, when and
+how to breed, how much of the mind to pass on, how much to mix and mutate, and the priors of the mind
+(how readily it grows, how hungry it expects to be, how decisive it is).
+
+The wheel ties it together. Foods, flesh, scents, receptors and enzymes all have a place on it, so
+anything can evolve to smell or eat anything, including its neighbours. On screen it is the colour
+wheel.
+
+## The world it searches in
+
+A torus of 288 by 192. Algae grow from algae, in shallow water, by daylight that sweeps around once a
+day and favours north and south in turn. Mats grow around vents in the dark deep, in water too warm
+for most. A vent fades after 12 to 30 days, while its successor opens beside it. Detritus is what the
+dead and the wasteful leave behind. The current carries it and it settles where the water is slow.
+Leaves live on light but need detritus as fertiliser, and shade each other. Reefs stop bodies, scent
+and current, and small bodies fit through gaps that large ones do not.
+
+Life starts twice, once in the shallows and once at the vents, with the same body and different
+chemistry. In earlier versions it started only in the shallows, and no species came to live mainly on
+mats in runs of up to 60,000 ticks. Vents also used to open anywhere. Then the first closures killed
+off the vent-dwellers in most worlds, because nobody could cross the empty deep to the next one.
+
+## Does evolution do any work?
+
+Four worlds ran for 120,000 ticks (133 of their days; the fourth was cut off at 114,000) from the two
+kinds of founder (`lab evolve 120000`). They usually held 5 to 9 species at a time, at most 14.
+
+- **Different ways of life.** At the end of three of the four worlds, species that got over 90% of
+  their energy from mats and preferred warm water lived next to scavengers and grazers that preferred
+  cooler water. In the fourth, scavengers that also ate mats had replaced the mat specialists after
+  about 100,000 ticks. Pure algae-eaters did not last in any of them: nearly everything that lived on
+  algae came to live on detritus as well.
+- **Better, not just different.** 20 evolved and 20 founding spores, equally ignorant, were put into
+  each of 16 worlds that none of their ancestors had seen, breeding true (`lab garden 3000`). After
+  750 ticks there were 178 against 18, after 3,000 ticks 218 against 0.7.
+- **Selection or drift?** Each world had a shadow population with the same births and deaths, dealt
+  out at random (`lab evolve 40000`). In all four worlds the living had less leaf, less armour, weaker
+  bites, fewer enzymes, a lower upkeep, shorter pauses between broods, smaller gifts to their young
+  and less tolerance of hunger than their shadow. That is 8 of 29 traits, where luck alone would give
+  about 4, so not every one of them needs to be selection. The others, such as spines, jaws and the
+  number of senses, did not differ consistently.
+- **What did not evolve.** Flesh was never more than 2% of a world's diet at any checkpoint. Between
+  18 and 27% of deaths involve a bite, but no lineage lives by hunting.
 
 ## Is growth really unlimited?
 
-There is no maximum number of cells or levels in the code. What that means in practice:
+There is no maximum number of cells, levels or genes in the code. What that means in practice:
 
-*The mind has no ceiling I could find.* Fed a stream with a known number of causes, it finds
-about as many cells as there are causes (`lab ceiling`):
+*The mind has no ceiling I could find.* Fed a stream with a known number of causes, it finds about as
+many cells as there are causes (`lab ceiling`):
 
 | distinct causes | 10 | 30 | 100 | 300 | 1000 | 3000 |
 |---|---|---|---|---|---|---|
-| cells | 10 | 30 | 100 | 303 | 1030 | 3009 |
+| cells | 10 | 30 | 100 | 300 | 1024 | 3026 |
 
 *In the simulated world growth slows but does not stop.* Four agents that cannot starve went from
-about 10 cells at tick 250 to 254–325 at tick 32,000, still rising (`lab growth 32000`). Their free
-energy fell from about 24 to 21 nats per tick in the first 4,000 ticks and then stayed flat, so later
-growth bought little. All four settled at two levels, with a third appearing only briefly. This world
-does not contain much that deserves more depth.
+about 12 cells at tick 250 to 253-308 at tick 32,000, still rising (`lab growth 32000`). Their free
+energy fell from about 23 to 18 nats per tick in the first 16,000 ticks and little after that. Two of
+the four had three levels at the end.
 
-*Mortal bodies are limited by food.* In the ordinary ecology the largest reach about 140 cells.
-Beyond that, the limits are your computer's memory and time: a tick costs time in proportion to the
-number of cells.
+*Mortal bodies are limited by food.* The largest at any checkpoint of the long runs had 282 cells;
+the average was mostly 20 to 35. Beyond that, the limits are your computer's memory and time: a tick
+costs time in proportion to the number of organisms and, less steeply, of cells.
 
 ## Does the theory do any work?
 
-Each row removes one part. 16 founders that cannot breed, 16 worlds, 1,500 ticks (`lab controls 1500`):
+Each row removes one part. 16 spores that cannot breed, 32 worlds, 1,500 ticks. The loss is measured
+world by world against the first row (`lab controls 1500`, and `lab controls 1500 evolved`):
 
-| | mean lifetime (ticks, ± s.e.) | alive at the end, of 16 |
-|---|---|---|
-| active inference | 1005 ± 40 | 8.6 |
-| no curiosity | 722 ± 33 | 5.1 |
-| no growth | 666 ± 36 | 1.5 |
-| random actions | 480 ± 26 | 1.1 |
+| | founders: mean lifetime | loss | evolved: mean lifetime | loss |
+|---|---|---|---|---|
+| active inference | 789 ± 32 | | 1266 ± 21 | |
+| no curiosity | 733 ± 26 | 56 ± 29 | 1252 ± 22 | 14 ± 19 |
+| no growth | 442 ± 22 | 347 ± 25 | 1075 ± 27 | 191 ± 26 |
+| random actions | 358 ± 17 | 431 ± 29 | 874 ± 33 | 391 ± 37 |
 
-With breeding and competition in one world, 12 against 12, random actors were extinct in all 16
-worlds by tick 2,500, and inferring agents averaged 66 (`lab rivals 2500`).
+With breeding and competition in one world, 12 against 12, random actors were down to 0.1 per world by
+tick 1,875 and extinct by 2,500, when inferring agents averaged 38 (`lab rivals 2500`).
 
 What to hold against these numbers:
 
-- **The world was tuned.** In early versions random actors outlived the inferring ones, because food
-  was so plentiful that thinking was not worth its cost. I made the world harsher until acting at
-  random stopped being enough, and adjusted the founders' priors. The controls, rivals and compass
-  runs use worlds 10,000 and up, which were not used for tuning.
-- **They are mediocre foragers.** A ten-line scripted forager with the same senses survives in 192
-  of 192 cases, against 102 for active inference (`lab compass 1500`).
-- **Curiosity is not always worth it.** With food at the end of a corridor and 150 steps of energy,
-  it helps when the corridor is short (158 of 160 survive against 139 without) and makes no clear
-  difference at 9 or 12 places. At 16 it hurts (2 against 11): information gain also pays for
-  learning things that do not feed you (`lab corridor`).
+- **Curiosity earns little here.** Its effect on founders is about two standard errors, and on evolved
+  spores there is none to be seen. In the first version of this world, which was smaller and simpler,
+  removing it cost 283 of 1,005 ticks. In a bare corridor with 150 steps of energy it helps when food
+  is near (158 of 160 survive against 130 without) and hurts when it is far (4 against 11): it also
+  pays for learning things that do not feed you (`lab corridor`).
+- **Founders are poor navigators.** Hungry and on bare ground, they steer towards the smell of food
+  only slightly better than random ones, and worse than in the first version. A ten-line scripted
+  forager with the same senses survives in 182 of 192 cases, against 46 (`lab compass 1500`).
+- **The world was tuned.** I changed food, vents, costs and the number of niches until thinking paid
+  and more than one way of life lasted. Tuning used worlds 0 to 999, the same ones `evolve` starts
+  from. Garden, controls, rivals and compass use worlds 10,000 and up, which were not used for tuning.
 
-## Approximations
+## Approximations and choices
 
 - Planning treats future states as known after the first step. It plans over cells and a grid of
   energy levels, plus short "turn, then walk" policies rolled out with a learned linear model.
 - Only some cells have their plans refreshed on each tick, so that large minds stay affordable.
 - Salience is a lower bound on the mutual information, not the exact value.
 - Belief keeps the six most probable states.
+- A "species" is a cluster: a genome belongs to the first type specimen within a fixed distance.
+  Mixing of genes stops at the same distance.
+- Births stop at 240 organisms, and in the page at as many as the machine can carry (80 at least).
+  Dormant spores hatch when fewer than 20
+  are left, and one drifts in every 300 ticks.
 - Evidence for division and fusion treats all possible successors as equally likely beforehand.
 - The free-energy principle inspires this design; it does not dictate it. Where expected free energy
   comes from, and which of its formulations is the right one, is still argued about (Millidge et al.
@@ -130,7 +202,7 @@ What to hold against these numbers:
 ## Reading the Rust
 
 If you come from Java or Python, this order works: `math.rs` (plain structs and functions) →
-`forward.rs` (one small learner with its test) → `world.rs` (`step` and `think` are the main loop) →
+`forward.rs` (one small learner with its test) → `genome.rs` (enums, structs, iterators) → `world.rs` (`step` and `think` are the main loop) →
 `mind.rs` (`perceive`, then `divide` and `reduce`) → `plan.rs` → `context.rs`.
 
 Cells refer to each other by index into a `Vec`, not by reference. That is the usual Rust answer to

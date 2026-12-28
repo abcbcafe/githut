@@ -1,5 +1,6 @@
 //! The smallest world in which acting well has to be discovered.
 
+use crate::genome::Genome;
 use crate::math::Rng;
 use crate::mind::*;
 
@@ -7,12 +8,12 @@ use crate::mind::*;
 /// the first meal, and whether it was still alive after 1000 steps. NaN curiosity: random acts.
 pub fn corridor(places: usize, curiosity: f64, seed: u64) -> (u64, bool) {
     let mut rng = Rng::new(seed);
-    let mut m = Mind::new(Genome::founder(0.0));
+    let mut m = Mind::new(Genome::founder());
     let (mut at, mut energy) = (0usize, 0.6f64);
     let (mut u, mut flux) = (REST, 0.0);
     let mut first = 1000u64;
     for t in 0..1000 {
-        let mut o = [0.0; D];
+        let mut o = vec![0.0; m.senses()];
         o[LIGHT] = 0.5;
         o[SMELL_AHEAD] = at as f64 / (places - 1) as f64 * 2.0 - 1.0;
         o[SMELL_SIDE] = if at % 2 == 0 { 0.7 } else { -0.7 };
@@ -21,7 +22,7 @@ pub fn corridor(places: usize, curiosity: f64, seed: u64) -> (u64, bool) {
         m.perceive(&o, u, flux, 99, t);
         m.divide(t, &mut rng);
         m.reduce(&mut rng);
-        u = if curiosity.is_nan() { rng.below(U) } else { m.act(energy, curiosity, &mut rng) };
+        u = if curiosity.is_nan() { rng.below(m.acts()) } else { m.act(energy, curiosity, &mut rng) };
         let before = energy;
         energy -= 0.004;
         match u {

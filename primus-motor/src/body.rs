@@ -2,7 +2,7 @@
 //! the cells it expects to follow it and pushed away from the ones it overlaps, so that the shape
 //! of an organism is the shape of what it has learned. Contexts sit where their states are.
 
-use crate::mind::{Mind, U};
+use crate::mind::Mind;
 
 /// Distance at which neighbouring cells touch.
 pub const PITCH: f64 = 0.62;
@@ -56,8 +56,8 @@ impl Mind {
             }
             // The strongest expectation is a tendon.
             let mut tie = (0.0, i);
-            for u in 0..U {
-                for e in &self.cells[i].rows[u].next {
+            for row in &self.cells[i].rows {
+                for e in &row.next {
                     if e.to != i && e.n > tie.0 {
                         tie = (e.n, e.to);
                     }

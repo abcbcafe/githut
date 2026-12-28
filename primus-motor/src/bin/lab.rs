@@ -1,9 +1,20 @@
-//! Headless experiments. `cargo run --release --bin lab -- <ecology|growth|controls|rivals|compass|corridor|ceiling> [ticks]`
+//! Headless experiments. `cargo run --release --bin lab -- <experiment> [ticks] [directory]`
 //! Each one runs its seeds or conditions on separate threads and prints a table.
+//!
+//! - `ecology`: how the ordinary world is doing, over time
+//! - `evolve`: a long run that saves its genomes to the directory, next to a neutral shadow
+//! - `drift <directory>`: the comparison with that shadow, from the last checkpoint
+//! - `garden`: those genomes (or the ark's) against the founders, in worlds new to both
+//! - `ark <directory>`: pack a cross-section of those genomes into `assets/ark.bin`
+//! - `growth`, `ceiling`: how large a mind gets, in a world and in a bare stream of causes
+//! - `controls`, `rivals`, `compass`, `corridor`: what each part of the theory is worth
+//!   (`controls 1500 evolved` asks it of the ark's genomes instead of the founders)
 
+use primus_motor::genome::*;
 use primus_motor::math::Rng;
 use primus_motor::mind::*;
 use primus_motor::trials::corridor;
+use primus_motor::web::unpack;
 use primus_motor::world::*;
 use std::time::Instant;
 
@@ -16,13 +27,17 @@ fn main() {
     let ticks = |default: u64| args.get(2).map_or(default, |s| s.parse().expect("ticks"));
     match what {
         "ecology" => ecology(ticks(4000)),
+        "evolve" => evolve(ticks(100_000), args.get(3).map_or("target/evolved", |s| s.as_str())),
+        "drift" => drift(args.get(2).map_or("target/evolved", |s| s.as_str())),
         "growth" => growth(ticks(60_000)),
-        "controls" => controls(ticks(2500)),
+        "garden" => garden(ticks(3000), args.get(3).map(|s| s.as_str())),
+        "ark" => ark(args.get(2).map_or("target/evolved", |s| s.as_str())),
+        "controls" => controls(ticks(1500), args.get(3).is_some_and(|s| s == "evolved")),
         "rivals" => rivals(ticks(3000)),
         "compass" => compass(ticks(1500)),
         "corridor" => corridors(),
         "ceiling" => ceiling(),
-        _ => eprintln!("unknown experiment {what:?}: use ecology, growth, controls, rivals, compass, corridor or ceiling"),
+        _ => eprintln!("unknown experiment {what:?}: use ecology, evolve, drift, garden, ark, growth, ceiling, controls, rivals, compass or corridor"),
     }
 }
 
@@ -55,42 +70,224 @@ fn mean(x: impl Iterator<Item = f64>) -> f64 {
 
 /// The whole world: does it sustain itself, and what do lineages turn into?
 fn ecology(ticks: u64) {
-    for report in parallel((0..4u64).collect(), |seed| {
-        let mut w = World::new(seed, 24, Rules::default());
+    parallel((0..4u64).collect(), |seed| {
+        let mut w = World::new(seed, 40, Rules::default());
         let t0 = Instant::now();
-        let mut out = String::new();
         for t in 1..=ticks {
             w.step();
-            if t % (ticks / 5).max(1) == 0 {
-                let n = w.agents.len();
-                let mut sizes: Vec<_> = w.agents.iter().map(|a| a.size()).collect();
-                sizes.sort();
-                out += &format!(
-                    "seed {seed} tick {t:6}  pop {n:3}  cells {:3} median {:4} max  depth {}  energy {:.2}  F {:.1}  generation {:3}  births {:4}  starved {:4}  eaten {:4}  {:.0} ticks/s\n",
-                    sizes[n / 2],
-                    sizes[n - 1],
-                    w.agents.iter().map(|a| a.mind.depth()).max().unwrap(),
-                    mean(w.agents.iter().map(|a| a.fraction())),
-                    mean(w.agents.iter().map(|a| a.surprise)),
-                    w.agents.iter().map(|a| a.generation).max().unwrap(),
-                    w.tally.births,
-                    w.tally.starved,
-                    w.tally.eaten,
-                    t as f64 / t0.elapsed().as_secs_f64()
-                );
+            if t % (ticks / 6).max(1) == 0 {
+                println!("{}", report(seed, &w, t as f64 / t0.elapsed().as_secs_f64()));
             }
         }
-        out
-    }) {
-        print!("{report}");
+    });
+}
+
+fn report(seed: u64, w: &World, speed: f64) -> String {
+    let n = w.agents.len().max(1);
+    let mut sizes: Vec<_> = w.agents.iter().map(|a| a.size()).collect();
+    sizes.sort();
+    let meals: Vec<f64> = (0..5).map(|k| w.agents.iter().map(|a| a.meals[k]).sum()).collect();
+    let all = meals.iter().sum::<f64>().max(1e-9);
+    let stock = |k: usize| w.place.food[k].iter().map(|&f| f as f64).sum::<f64>();
+    format!(
+        "seed {seed} tick {:6} pop {:3} species {:2} cells {:3}/{:3} gen {:3} births {:5} starved {:5} eaten {:4} | senses {:4.1} acts {:3.1} gut {:3.1} | meals % algae {:2.0} detritus {:2.0} mats {:2.0} flesh {:2.0} light {:2.0} | stock {:5.0} {:5.0} {:5.0} | {:.0}/s",
+        w.tick(),
+        w.agents.len(),
+        w.species.iter().filter(|s| s.count > 3).count(),
+        sizes.get(n / 2).unwrap_or(&0),
+        sizes.last().unwrap_or(&0),
+        w.agents.iter().map(|a| a.generation).max().unwrap_or(0),
+        w.tally.births,
+        w.tally.starved,
+        w.tally.eaten,
+        mean(w.agents.iter().map(|a| a.mind.genome.senses.len() as f64)),
+        mean(w.agents.iter().map(|a| a.mind.genome.acts.len() as f64)),
+        mean(w.agents.iter().map(|a| a.mind.genome.enzymes.len() as f64)),
+        100.0 * meals[0] / all,
+        100.0 * meals[1] / all,
+        100.0 * meals[2] / all,
+        100.0 * meals[3] / all,
+        100.0 * meals[4] / all,
+        stock(0),
+        stock(1),
+        stock(2),
+        speed
+    )
+}
+
+/// Let four worlds run for a long time next to their neutral shadows: populations with the same
+/// births and deaths on the same ticks, but falling on anybody. What the living have and the
+/// shadows lack is adaptation; what both have is drift. The living genomes are kept in `out`.
+fn evolve(ticks: u64, out: &str) {
+    std::fs::create_dir_all(out).expect("output directory");
+    parallel((0..4u64).collect(), |seed| {
+        let mut w = World::new(seed, 40, Rules::default());
+        let mut rng = Rng::new(seed ^ 0xD1CE);
+        // The shadow has a birth, a death and a hatching whenever the world does, but which genome
+        // it happens to is a throw of the dice.
+        let mut shadow: Vec<Genome> = w.agents.iter().map(|a| a.mind.genome.clone()).collect();
+        let mut bank: Vec<Genome> = Vec::new();
+        let t0 = Instant::now();
+        let mut log = String::new();
+        for t in 1..=ticks {
+            let (before, count) = (w.tally, w.agents.len());
+            w.step();
+            let births = w.tally.births - before.births;
+            let deaths = w.tally.starved + w.tally.eaten - before.starved - before.eaten;
+            let hatched = w.agents.len() + deaths as usize - count - births as usize;
+            for _ in 0..births {
+                let g = shadow[rng.below(shadow.len())].bud(None, 1.0, &mut rng).genome;
+                if bank.len() < BANK {
+                    bank.push(g.clone());
+                } else if rng.f() < BURIAL {
+                    let k = rng.below(BANK);
+                    bank[k] = g.clone();
+                }
+                shadow.push(g);
+            }
+            for _ in 0..hatched {
+                let from = if bank.is_empty() { &w.rules.founders } else { &bank };
+                let g = from[rng.below(from.len())].clone();
+                shadow.push(g);
+            }
+            for _ in 0..deaths {
+                shadow.swap_remove(rng.below(shadow.len()));
+            }
+            assert_eq!(shadow.len(), w.agents.len(), "the shadow must keep step with the world");
+            if t % (ticks / 20).max(1) == 0 {
+                log += &report(seed, &w, t as f64 / t0.elapsed().as_secs_f64());
+                log += "\n";
+                let mut living: Vec<_> = w.species.iter().filter(|s| s.count > 3).collect();
+                living.sort_by_key(|s| std::cmp::Reverse(s.count));
+                for s in living.iter().take(6) {
+                    log += &format!("    {}\n", portrait(s, &w));
+                }
+                std::fs::write(format!("{out}/log-{seed}.txt"), &log).expect("log");
+                let bytes = |g: &mut dyn Iterator<Item = &Genome>| g.flat_map(|g| g.encode()).flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+                std::fs::write(format!("{out}/genomes-{seed}.bin"), bytes(&mut w.agents.iter().map(|a| &a.mind.genome))).expect("genomes");
+                std::fs::write(format!("{out}/shadow-{seed}.bin"), bytes(&mut shadow.iter())).expect("shadow");
+            }
+        }
+    });
+    drift(out);
+}
+
+/// What selection did: traits of the living next to those of the shadow, which had the same births
+/// and deaths but no reason for any of them. Reads the last checkpoint `evolve` saved.
+fn drift(from: &str) {
+    let read = |what: &str, k: usize| unpack(&std::fs::read(format!("{from}/{what}-{k}.bin")).expect("run `lab evolve` first"));
+    let ends: Vec<(Vec<Genome>, Vec<Genome>)> = (0..4).map(|k| (read("genomes", k), read("shadow", k))).collect();
+    let features = features(&Genome::founder());
+    println!("{:16} {:>8}   {:>24}   {:>24}", "", "founder", "living, per world", "neutral shadow");
+    for (k, (name, founder)) in features.iter().enumerate() {
+        let column = |f: fn(&(Vec<Genome>, Vec<Genome>)) -> &Vec<Genome>| -> String {
+            ends.iter().map(|e| format!("{:6.2}", mean(f(e).iter().map(|g| self::features(g)[k].1)))).collect()
+        };
+        println!("{name:16} {founder:8.2}   {:>24}   {:>24}", column(|e| &e.0), column(|e| &e.1));
     }
+}
+
+/// Did evolution make them better, or only different? Newly hatched spores of evolved and of
+/// founding genomes, equally ignorant, share worlds that none of their ancestors ever saw. They
+/// breed true, so that only the genomes they came with are compared.
+fn garden(ticks: u64, from: Option<&str>) {
+    let kinds: Vec<(String, Vec<Genome>)> = match from {
+        Some(dir) => (0..4).map(|k| (format!("from world {k}"), unpack(&std::fs::read(format!("{dir}/genomes-{k}.bin")).expect("genomes")))).collect(),
+        None => vec![("the ark".into(), unpack(include_bytes!("../../assets/ark.bin")))],
+    };
+    let worlds = 16 / kinds.len() as u64;
+    let jobs: Vec<_> = (0..kinds.len()).flat_map(|k| (0..worlds).map(move |s| (k, s))).collect();
+    let runs = parallel(jobs, |(k, s)| {
+        // Ten founders of either kind.
+        let mut w = World::new(FRESH + s, 20, Rules { mutation: 0.0, floor: 0, ..Rules::default() });
+        for _ in 0..20 {
+            let i = w.rng.below(kinds[k].1.len());
+            let g = kinds[k].1[i].clone();
+            w.spore(g).mark = 1;
+        }
+        let mut out = Vec::new();
+        for t in 0..=ticks {
+            if t % (ticks / 4) == 0 {
+                let new = w.agents.iter().filter(|a| a.mark == 1).count();
+                out.push((new as f64, (w.agents.len() - new) as f64));
+            }
+            w.step();
+        }
+        (k, out)
+    });
+    println!("evolved against founding genomes in one world, breeding true; mean of {worlds} fresh worlds each");
+    for (k, (name, genomes)) in kinds.iter().enumerate() {
+        let of: Vec<_> = runs.iter().filter(|r| r.0 == k).collect();
+        let line: String = (0..5)
+            .map(|c| format!("  {:5.1} : {:4.1}", mean(of.iter().map(|r| r.1[c].0)), mean(of.iter().map(|r| r.1[c].1))))
+            .collect();
+        println!("{name:14} ({:3} genomes)  evolved : founding at 0, 1/4 .. 4/4 {line}", genomes.len());
+    }
+}
+
+/// Pack a cross-section of what `evolve` left behind into the file the page starts from: twelve
+/// genomes from each world, chosen to be as different from each other as possible.
+fn ark(from: &str) {
+    let mut bytes = Vec::new();
+    for seed in 0..4 {
+        let all = unpack(&std::fs::read(format!("{from}/genomes-{seed}.bin")).expect("run `lab evolve` first"));
+        let mut kept = vec![all[0].clone()];
+        while kept.len() < 12.min(all.len()) {
+            let lonely = |g: &Genome| kept.iter().map(|k| k.distance(g)).fold(f64::INFINITY, f64::min);
+            kept.push(all.iter().max_by(|a, b| lonely(a).total_cmp(&lonely(b))).unwrap().clone());
+        }
+        println!("world {seed}: {} of {} genomes, least distance {:.2}", kept.len(), all.len(), kept.last().map_or(0.0, |l| kept[..kept.len() - 1].iter().map(|k| k.distance(l)).fold(f64::INFINITY, f64::min)));
+        bytes.extend(kept.iter().flat_map(|g| g.encode()).flat_map(|x| x.to_le_bytes()));
+    }
+    std::fs::write("assets/ark.bin", &bytes).expect("assets/ark.bin");
+    println!("assets/ark.bin: {} bytes", bytes.len());
+}
+
+/// Everything about a genome that can be averaged over a population.
+fn features(g: &Genome) -> Vec<(&'static str, f64)> {
+    let mut f: Vec<_> = TRAITS.iter().zip(g.t).skip(1).map(|(t, x)| (t.name, x)).collect();
+    f.extend([
+        ("senses", g.senses.len() as f64),
+        ("acts", g.acts.len() as f64),
+        ("enzymes", g.enzymes.len() as f64),
+        ("digests algae", g.digests(ALGAE)),
+        ("digests detritus", g.digests(DETRITUS)),
+        ("digests mats", g.digests(MAT)),
+        ("fastest act", g.speed()),
+        ("hardest bite", g.acts.iter().map(|a| a.bite).fold(0.0, f64::max)),
+        ("feeds and goes", g.acts.iter().map(|a| a.feed * a.go.abs().min(1.5)).fold(0.0, f64::max)),
+        ("upkeep x100", 100.0 * g.upkeep()),
+    ]);
+    f
+}
+
+fn portrait(s: &Species, w: &World) -> String {
+    let of: Vec<_> = w.agents.iter().filter(|a| a.species == s.id).collect();
+    let meals: Vec<f64> = (0..5).map(|k| of.iter().map(|a| a.meals[k]).sum()).collect();
+    let all = meals.iter().sum::<f64>().max(1e-9);
+    let g = &of[of.len() / 2].mind.genome;
+    let mut t = String::new();
+    for (d, x) in TRAITS.iter().zip(g.t) {
+        t += &format!("{} {x:.2} ", d.name);
+    }
+    format!(
+        "species {} from {} n {} meals {} | {}| senses {} acts {} | digests {}",
+        s.id,
+        s.parent,
+        s.count,
+        meals.iter().map(|m| format!("{:.0}", 100.0 * m / all)).collect::<Vec<_>>().join("/"),
+        t,
+        g.senses.iter().map(|s| format!("{:?}", s.kind)).collect::<Vec<_>>().join(","),
+        g.acts.iter().map(|a| format!("({:.1} {:.1} {:.1} {:.1})", a.go, a.turn, a.feed, a.bite)).collect::<Vec<_>>().join(""),
+        [ALGAE, DETRITUS, MAT, g.t[FLESH]].map(|c| format!("{:.2}", g.digests(c))).join("/")
+    )
 }
 
 /// Is there a ceiling? Four agents that cannot die share a plate; follow the first one.
 /// Prints as it goes, because the interesting part is far out.
 fn growth(ticks: u64) {
     parallel((0..4u64).collect(), |seed| {
-        let rules = Rules { immortal: true, breeding: false, floor: 4, ..Rules::default() };
+        let rules = Rules { immortal: true, breeding: false, floor: 0, founders: vec![Genome::founder()], ..Rules::default() };
         let mut w = World::new(100 + seed, 4, rules);
         let (mut next, mut f, mut n) = (250u64, 0.0, 0.0);
         for t in 1..=ticks {
@@ -107,7 +304,7 @@ fn growth(ticks: u64) {
                     m.cells.len(),
                     levels.join(" | "),
                     f / n,
-                    mean((0..D).map(|d| m.prior.width[d].sqrt()))
+                    mean(m.prior.width.iter().map(|w| w.sqrt()))
                 );
                 (f, n) = (0.0, 0.0);
                 next *= 2;
@@ -116,19 +313,26 @@ fn growth(ticks: u64) {
     });
 }
 
-/// What drives survival? Founders that cannot breed, one term of the theory removed at a time.
-fn controls(ticks: u64) {
-    let base = Rules { breeding: false, floor: 0, ..Rules::default() };
+/// What drives survival? Spores that cannot breed, one term of the theory removed at a time. They
+/// are founders, or a throw of the dice from the ark that is the same for every condition.
+fn controls(ticks: u64, evolved: bool) {
+    let ark = unpack(include_bytes!("../../assets/ark.bin"));
+    let base = Rules { breeding: false, floor: 0, founders: vec![Genome::founder()], ..Rules::default() };
     let conditions = [
         ("active inference", base.clone(), false),
         ("no curiosity", Rules { curiosity: 0.0, ..base.clone() }, false),
         ("no growth", Rules { growth: false, ..base.clone() }, false),
         ("random actions", base, true),
     ];
-    let seeds = 16u64;
+    let seeds = 32u64;
     let jobs: Vec<_> = (0..conditions.len()).flat_map(|c| (0..seeds).map(move |s| (c, s))).collect();
     let results = parallel(jobs, |(c, s)| {
-        let mut w = World::new(FRESH + s, 16, conditions[c].1.clone());
+        let mut rules = conditions[c].1.clone();
+        if evolved {
+            let mut rng = Rng::new(s);
+            rules.founders = (0..16).map(|_| ark[rng.below(ark.len())].clone()).collect();
+        }
+        let mut w = World::new(FRESH + s, 16, rules);
         w.agents.iter_mut().for_each(|a| a.dice = conditions[c].2);
         let mut lived = 0.0;
         for _ in 0..ticks {
@@ -140,13 +344,19 @@ fn controls(ticks: u64) {
         }
         (c, lived / 16.0, w.agents.len(), w.tally.starved, w.tally.eaten)
     });
-    println!("16 founders without breeding, {seeds} worlds, {ticks} ticks");
+    println!("16 {} without breeding, {seeds} worlds, {ticks} ticks", if evolved { "evolved spores" } else { "founders" });
     for (c, (name, ..)) in conditions.iter().enumerate() {
-        let r: Vec<_> = results.iter().filter(|r| r.0 == c).collect();
-        let m = mean(r.iter().map(|r| r.1));
-        let se = (mean(r.iter().map(|r| (r.1 - m).powi(2))) / (r.len() as f64 - 1.0)).sqrt();
+        let of = |c: usize| results.iter().filter(move |r| r.0 == c);
+        let r: Vec<_> = of(c).collect();
+        let spread = |x: &[f64]| {
+            let m = mean(x.iter().copied());
+            (m, (mean(x.iter().map(|x| (x - m).powi(2))) / (x.len() as f64 - 1.0)).sqrt())
+        };
+        let (m, se) = spread(&r.iter().map(|r| r.1).collect::<Vec<_>>());
+        // World by world, because some worlds are kinder than others to everybody.
+        let (lost, sl) = spread(&of(0).zip(of(c)).map(|(a, b)| a.1 - b.1).collect::<Vec<_>>());
         println!(
-            "{name:18}  mean lifetime {m:6.0} ± {se:3.0} ticks   per world: {:4.1} alive at the end, {:4.1} starved, {:4.1} eaten",
+            "{name:18}  mean lifetime {m:5.0} ± {se:3.0} ticks, shorter by {lost:4.0} ± {sl:3.0}   per world: {:4.1} alive at the end, {:4.1} starved, {:4.1} eaten",
             mean(r.iter().map(|r| r.2 as f64)),
             mean(r.iter().map(|r| r.3 as f64)),
             mean(r.iter().map(|r| r.4 as f64))
@@ -159,7 +369,7 @@ fn controls(ticks: u64) {
 fn rivals(ticks: u64) {
     let checkpoints = 4;
     let runs = parallel((0..16u64).collect(), |s| {
-        let mut w = World::new(FRESH + s, 24, Rules { floor: 0, ..Rules::default() });
+        let mut w = World::new(FRESH + s, 24, Rules { floor: 0, founders: vec![Genome::founder()], ..Rules::default() });
         w.agents.iter_mut().enumerate().for_each(|(i, a)| a.dice = i % 2 == 0);
         let mut out = Vec::new();
         for t in 0..=ticks {
@@ -189,7 +399,7 @@ fn compass(ticks: u64) {
     let jobs: Vec<_> = (0..conditions.len()).flat_map(|c| (0..16u64).map(move |s| (c, s))).collect();
     let runs = parallel(jobs, |(c, s)| {
         let curiosity = if c == 1 { 0.0 } else { 1.0 };
-        let mut w = World::new(FRESH + s, 12, Rules { breeding: false, floor: 0, curiosity, ..Rules::default() });
+        let mut w = World::new(FRESH + s, 12, Rules { breeding: false, floor: 0, curiosity, founders: vec![Genome::founder()], ..Rules::default() });
         for a in w.agents.iter_mut() {
             a.dice = c == 2;
             a.oracle = c == 3;
@@ -202,12 +412,11 @@ fn compass(ticks: u64) {
                 if a.fraction() > 0.7 || a.sensed[FOOD] > 0.3 || x.hypot(y) < 0.4 {
                     continue;
                 }
-                let way = match a.action {
-                    FORWARD | DASH => 0.0,
-                    LEFT => 0.7,
-                    RIGHT => -0.7,
-                    _ => continue,
-                };
+                let act = a.act();
+                if act.go <= 0.0 {
+                    continue;
+                }
+                let way = act.turn;
                 let half = (t >= ticks / 3) as usize;
                 sums[half][0] += (y.atan2(x) - way).cos();
                 sums[half][1] += 1.0;
@@ -250,11 +459,11 @@ fn ceiling() {
     println!("one mind; every cause is a random point in sensor space, seen about 20 times, noise 0.03");
     for line in parallel(vec![10usize, 30, 100, 300, 1000, 3000], |causes| {
         let mut rng = Rng::new(FRESH + causes as u64);
-        let at: Vec<Obs> = (0..causes).map(|_| std::array::from_fn(|_| rng.f() * 2.0 - 1.0)).collect();
-        let mut m = Mind::new(Genome::founder(0.0));
+        let at: Vec<Obs> = (0..causes).map(|_| (0..9).map(|_| rng.f() * 2.0 - 1.0).collect()).collect();
+        let mut m = Mind::new(Genome::founder());
         let t0 = Instant::now();
         for t in 0..20 * causes {
-            let mut o = at[rng.below(causes)];
+            let mut o = at[rng.below(causes)].clone();
             o.iter_mut().for_each(|x| *x += 0.03 * rng.normal());
             m.perceive(&o, REST, 0.0, usize::MAX >> 8, t as u32);
             m.divide(t as u32, &mut rng);

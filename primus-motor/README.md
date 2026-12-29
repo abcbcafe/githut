@@ -32,8 +32,11 @@ cargo run --release --bin lab -- controls 1500
 The Rust crate has no dependencies. `lab` runs every experiment quoted below: `ecology`, `evolve`,
 `drift`, `garden`, `bodies`, `growth`, `controls`, `rivals`, `compass`, `corridor` and `ceiling`.
 `lab shapes target/shapes.svg` draws what the founders and random mutants grow into. `lab ark` packs
-what `lab evolve` left behind into `assets/ark.bin`, the genomes the page starts from unless you pick
-"the first cells".
+what `lab evolve` left behind into `assets/ark.bin`.
+
+The page can start in three ways: from those evolved genomes with body plans drawn at random (the
+default, for the widest range of shapes), from the evolved genomes as they are, or from the first
+cells.
 
 ## Data flow, from the screen backwards
 
@@ -120,10 +123,27 @@ The world knows nothing of plans, only of the body that results:
 - It eats from, shades and smells of the ground it actually covers. Spread bodies cover more.
 - Width across the direction of travel slows it down and slows its turning. Slim bodies bend.
 - The mouth is at the front. A bite can land on any part of a body, so spread ones are easier prey.
-- Bodies push each other where they really touch, so a small one can sit inside a ring. Limbs do not
-  go through rock, and wide bodies do not fit through narrow gaps.
+- Bodies push each other where they really touch, so a small one can sit inside a ring. A worm of 40
+  cells gets through a gap three wide that stops a star of 40.
 - A body that holds on to the ground is neither carried off nor pushed around, but hardly moves.
 - Young that stay attached share energy with their mother, in both directions.
+
+How much is it worth? The same creatures, alike in every gene but those for shape, in the same 32
+worlds, without breeding (`lab bodies 1500`). Lifetimes in ticks, compared with a drop:
+
+| | worm | ring | spiral | pinwheel | bell | star | feathered star |
+|---|---|---|---|---|---|---|---|
+| grazers (drop: 803) | -58 ± 29 | -5 ± 34 | -40 ± 30 | -9 ± 27 | -30 ± 32 | -7 ± 24 | -44 ± 30 |
+| vent-dwellers (drop: 481) | +16 ± 24 | +19 ± 29 | +4 ± 24 | +26 ± 20 | -24 ± 20 | +51 ± 24 | +31 ± 25 |
+
+Not much, then. The two largest differences are about two standard errors, and among fourteen
+comparisons one of that size is to be expected by luck. What a wide body gains in ground it loses in
+speed. That is why so many shapes can live side by side, and it also means that most of the variety
+you see is not adaptation.
+
+Two earlier versions were less even. Drag had an upper limit, and evolution grew bodies wide enough
+to be past it, where more width was free. And long bodies turned like rigid rods, which made the worm
+the worst shape everywhere.
 
 ## The world it searches in
 
@@ -143,25 +163,30 @@ off the vent-dwellers in most worlds, because nobody could cross the empty deep 
 
 ## Does evolution do any work?
 
-Four worlds ran for 120,000 ticks (133 of their days; the fourth was cut off at 114,000) from the two
-kinds of founder (`lab evolve 120000`). They usually held 5 to 9 species at a time, at most 14.
+Four worlds ran for 50,000 ticks (56 of their days) from the five kinds of founder
+(`lab evolve 50000`). They mostly held 3 to 8 species of more than three members at a time, at most 14.
 
-- **Different ways of life.** At the end of three of the four worlds, species that got over 90% of
-  their energy from mats and preferred warm water lived next to scavengers and grazers that preferred
-  cooler water. In the fourth, scavengers that also ate mats had replaced the mat specialists after
-  about 100,000 ticks. Pure algae-eaters did not last in any of them: nearly everything that lived on
-  algae came to live on detritus as well.
+- **Different ways of life.** In two of the four worlds, species that got over 95% of their energy
+  from mats still lived beside others after 50,000 ticks: next to grazers in one, next to rooted
+  stars that live mostly on light and scavengers that eat almost nothing but detritus in the other.
+  In the remaining two the vent-dwellers died out within 15,000 ticks, and most of what lives there
+  eats algae, some of it with light or detritus on the side.
+- **Different shapes.** The vent-dwellers began as worms. In both worlds where they lasted, they
+  ended as stars with five to eight long arms. The descendants of the rooted star, in the two worlds
+  where they lasted, have three to six. The most common grazers of one world became compact, with
+  several pairs of side branches, like crabs.
 - **Better, not just different.** 20 evolved and 20 founding spores, equally ignorant, were put into
   each of 16 worlds that none of their ancestors had seen, breeding true (`lab garden 3000`). After
-  750 ticks there were 178 against 18, after 3,000 ticks 218 against 0.7.
+  750 ticks there were 95 against 18, after 3,000 ticks 102 against 14.
 - **Selection or drift?** Each world had a shadow population with the same births and deaths, dealt
-  out at random (`lab evolve 40000`). In all four worlds the living had less leaf, less armour, weaker
-  bites, fewer enzymes, a lower upkeep, shorter pauses between broods, smaller gifts to their young
-  and less tolerance of hunger than their shadow. That is 8 of 29 traits, where luck alone would give
-  about 4, so not every one of them needs to be selection. The others, such as spines, jaws and the
-  number of senses, did not differ consistently.
-- **What did not evolve.** Flesh was never more than 2% of a world's diet at any checkpoint. Between
-  18 and 27% of deaths involve a bite, but no lineage lives by hunting.
+  out at random. In all four worlds the living had weaker spines and bites, slower dashes, shorter
+  pauses between broods, smaller gifts to their young but more inherited beliefs, a better gut for
+  algae and less decisive minds than their shadow. That is 8 of 39 traits, where luck alone would
+  give about 5, so most of these need not be selection. None of the measures of shape (arms, orders of
+  branching, reach, width) differed in the same direction everywhere.
+- **What did not evolve.** Flesh was never more than 3% of a world's diet at any checkpoint, although
+  one founder has jaws and a gut for flesh from the start. 14 to 27% of deaths involve a bite, but no
+  lineage lives by hunting.
 
 ## Is growth really unlimited?
 
@@ -174,13 +199,13 @@ many cells as there are causes (`lab ceiling`):
 |---|---|---|---|---|---|---|
 | cells | 10 | 30 | 100 | 300 | 1024 | 3026 |
 
-*In the simulated world growth slows but does not stop.* Four agents that cannot starve went from
-about 12 cells at tick 250 to 253-308 at tick 32,000, still rising (`lab growth 32000`). Their free
-energy fell from about 23 to 18 nats per tick in the first 16,000 ticks and little after that. Two of
-the four had three levels at the end.
+*In the simulated world growth slows but does not stop.* Four agents that cannot starve went from 5-13
+cells at tick 250 to 214-267 at tick 16,000 and 257-362 at tick 32,000 (`lab growth 32000`). Their
+free energy fell from 22-25 nats per tick to 19 and then to 17-19. All four ended with two levels; a
+third came and went.
 
-*Mortal bodies are limited by food.* The largest at any checkpoint of the long runs had 282 cells;
-the average was mostly 20 to 35. Beyond that, the limits are your computer's memory and time: a tick
+*Mortal bodies are limited by food.* The largest at any checkpoint of the long runs had 256 cells, and
+the median was between 18 and 39. Beyond that, the limits are your computer's memory and time: a tick
 costs time in proportion to the number of organisms and, less steeply, of cells.
 
 ## Does the theory do any work?
@@ -190,24 +215,26 @@ world by world against the first row (`lab controls 1500`, and `lab controls 150
 
 | | founders: mean lifetime | loss | evolved: mean lifetime | loss |
 |---|---|---|---|---|
-| active inference | 789 ± 32 | | 1266 ± 21 | |
-| no curiosity | 733 ± 26 | 56 ± 29 | 1252 ± 22 | 14 ± 19 |
-| no growth | 442 ± 22 | 347 ± 25 | 1075 ± 27 | 191 ± 26 |
-| random actions | 358 ± 17 | 431 ± 29 | 874 ± 33 | 391 ± 37 |
+| active inference | 803 ± 24 | | 1050 ± 25 | |
+| no curiosity | 688 ± 27 | 115 ± 30 | 1052 ± 22 | -2 ± 29 |
+| no growth | 478 ± 20 | 325 ± 25 | 792 ± 29 | 258 ± 34 |
+| random actions | 383 ± 17 | 420 ± 24 | 874 ± 27 | 176 ± 22 |
 
 With breeding and competition in one world, 12 against 12, random actors were down to 0.1 per world by
-tick 1,875 and extinct by 2,500, when inferring agents averaged 38 (`lab rivals 2500`).
+tick 1,250 and extinct by 1,875. At tick 2,500 inferring agents averaged 42 (`lab rivals 2500`).
 
 What to hold against these numbers:
 
-- **Curiosity earns little here.** Its effect on founders is about two standard errors, and on evolved
-  spores there is none to be seen. In the first version of this world, which was smaller and simpler,
-  removing it cost 283 of 1,005 ticks. In a bare corridor with 150 steps of energy it helps when food
-  is near (158 of 160 survive against 130 without) and hurts when it is far (4 against 11): it also
-  pays for learning things that do not feed you (`lab corridor`).
-- **Founders are poor navigators.** Hungry and on bare ground, they steer towards the smell of food
-  only slightly better than random ones, and worse than in the first version. A ten-line scripted
-  forager with the same senses survives in 182 of 192 cases, against 46 (`lab compass 1500`).
+- **Curiosity stops paying once evolution has done its work.** It is worth 115 of 803 ticks to the
+  first cells and nothing measurable to evolved spores. In a bare corridor with 150 steps of energy
+  it helps when food is near (158 of 160 survive against 130 without) and hurts when it is far (4
+  against 11): it also pays for learning things that do not feed you (`lab corridor`).
+- **Evolution replaces some of the thinking.** Random actions cost evolved spores much less than they
+  cost the first cells. Many evolved bodies feed in passing and live partly on light, so they get by
+  while doing the wrong thing.
+- **Founders are poor navigators.** Hungry and on bare ground, they do not steer towards the smell of
+  food better than chance would. A ten-line scripted forager with the same senses survives in 184 of
+  192 cases, against 41 (`lab compass 1500`).
 - **The world was tuned.** I changed food, vents, costs and the number of niches until thinking paid
   and more than one way of life lasted. Tuning used worlds 0 to 999, the same ones `evolve` starts
   from. Garden, controls, rivals and compass use worlds 10,000 and up, which were not used for tuning.
@@ -225,6 +252,8 @@ What to hold against these numbers:
   Dormant spores hatch when fewer than 20 are left, and one drifts in every 300 ticks.
 - Bodies are stiff as far as the world is concerned. The swimming waves and the beating bells are
   only drawn.
+- Rock pushes back at the cells, not at bare limbs, and pushes from two sides cancel. So the arms of a
+  large star can overlap a thin reef.
 - A skeleton stops branching at 240 straight pieces, for the computer's sake.
 - Other bodies are sensed as if they were round.
 - Evidence for division and fusion treats all possible successors as equally likely beforehand.

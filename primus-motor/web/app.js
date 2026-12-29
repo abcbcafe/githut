@@ -968,9 +968,12 @@ function frame(now) {
   if (hoverCell >= 0 && pointer) hover();
   requestAnimationFrame(frame);
 }
-/* The first generation is grown; settle on its largest member. */
+/* The first generation is grown; settle on the member with the most to see: many cells, far apart. */
 function arrive() {
-  $('big').click();
+  const a = view.agents;
+  let best = -1, most = 0;
+  for (let o = 0; o < a.length; o += AGENT) { const v = a[o + A.reach] * Math.sqrt(a[o + A.states]); if (v > most) [best, most] = [a[o], v]; }
+  if (best >= 0) choose(best); else $('big').click();
   cam.ts = home() * 1.3;
 }
 async function start(saved) {

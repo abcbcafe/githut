@@ -340,6 +340,24 @@ impl Genome {
         vec![Genome::founder(), Genome::vent_founder(), Genome::leafy_founder(), Genome::drifter_founder(), Genome::biter_founder()]
     }
 
+    /// The same creature with a body plan, a texture and stripes drawn at random.
+    pub fn reshaped(mut self, rng: &mut Rng) -> Self {
+        // As many with one axis as with mirror halves or with many arms.
+        let fold = [1, 2, 3 + rng.below(6)][rng.below(3)] as f64;
+        let thickest: f64 = if fold < 2.0 { 0.9 } else { 0.35 };
+        let girth = 0.06 * (thickest / 0.06).powf(rng.f());
+        // Thick limbs cannot curl far.
+        let curl = 0.25 / girth.max(0.06) * rng.normal();
+        self.shoots = vec![Shoot { id: name(rng), fold, from: rng.f(), angle: 0.0, length: 1.0, girth, curl: curl.clamp(-12.0, 12.0) }];
+        for _ in 0..rng.below(3) {
+            self.shoots.push(Shoot::random(rng));
+        }
+        self.t[LOOSE] = 0.9 + 0.5 * rng.f();
+        self.t[BANDS] = (2.5 * rng.f() - 0.5).max(0.0);
+        self.t[DYE] = rng.f();
+        self
+    }
+
     pub fn horizon(&self) -> f64 {
         1.0 - self.t[IMPATIENCE]
     }

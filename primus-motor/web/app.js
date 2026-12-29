@@ -635,7 +635,7 @@ function portrait(c, s) {
 const stem = (s, shown) => { let p = kin.get(s.parent); for (let i = 0; p && i < 99; i++) { if (shown.has(p.id)) return p; p = kin.get(p.parent); } return null; };
 const diet = m => { const [v, i] = m.map((v, i) => [v, i]).sort((a, b) => b[0] - a[0])[0], n = MEALS[i]; return v < .1 ? 'nothing yet' : v > .75 ? n : `${n} and ${MEALS[m.map((v, i) => [v, i]).sort((a, b) => b[0] - a[0])[1][1]]}`; };
 function tree() {
-  const all = [...kin.values()], alive = all.filter(s => s.count > 1).sort((a, b) => b.count - a.count).slice(0, LANES - 2);
+  const all = [...kin.values()], alive = all.filter(s => s.count).sort((a, b) => b.count - a.count || b.peak - a.peak).slice(0, LANES - 2);
   /* Extinct ones are worth a lane when something living came from them. */
   const old = new Map();
   for (const s of alive) { let p = kin.get(s.parent); for (let i = 0; p && i < 99; i++) { if (!p.count && p.peak > 3) old.set(p.id, p); p = kin.get(p.parent); } }
@@ -704,7 +704,7 @@ function panel(force) {
   if (!force && now - panelAt < 120) return;
   panelAt = now;
   const s = view.stats;
-  const many = [...kin.values()].filter(v => v.count > 1).length;
+  const many = [...kin.values()].filter(v => v.count).length;
   $('census').textContent = growing ? `Day ${Math.floor(s[0] / DAY) + 1}, time-lapse of the first generation` : `Day ${Math.floor(s[0] / DAY) + 1}, ${whole(s[2])} ${s[2] === 1 ? 'organism' : 'organisms'} of ${many} species`;
   $('one').hidden = !chosen; $('all').hidden = !!chosen;
   if (!chosen) {
@@ -918,7 +918,7 @@ function legend() {
 let growing = 0, rushed = 0, owed = 0, last = 0, recorded = 0;
 function begin(s) {
   seed = s; $('seed').value = s;
-  sim.pm_new(seed, 44, $('from').value === 'evolved' ? 1 : 0);
+  sim.pm_new(seed, 44, ['first', 'evolved', 'shapes'].indexOf($('from').value));
   for (const [id, k] of RULES) sim.pm_rule(k, +$(id).value);
   sim.pm_rule(2, $('grow').checked ? 1 : 0); sim.pm_rule(3, $('breed').checked ? 1 : 0);
   lives.clear(); kin.clear(); world.t = []; world.pop = []; world.census = []; recorded = 0; painted = -1;

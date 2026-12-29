@@ -63,14 +63,18 @@ pub fn unpack(bytes: &[u8]) -> Vec<Genome> {
     .collect()
 }
 
-/// `evolved` seeds the world from the ark instead of with copies of the first cell.
+/// `from` is what the world starts with: 0 the founders, 1 evolved genomes from the ark, 2 the
+/// same with body plans drawn at random.
 #[no_mangle]
-pub extern "C" fn pm_new(seed: u32, founders: u32, evolved: u32) {
-    let ark = if evolved > 0 { unpack(ARK) } else { Vec::new() };
+pub extern "C" fn pm_new(seed: u32, founders: u32, from: u32) {
+    let ark = if from > 0 { unpack(ARK) } else { Vec::new() };
     let mut world = World::new(seed as u64, if ark.is_empty() { founders as usize } else { 0 }, Rules::default());
     if !ark.is_empty() {
         for _ in 0..founders {
-            let g = ark[world.rng.below(ark.len())].clone();
+            let mut g = ark[world.rng.below(ark.len())].clone();
+            if from == 2 {
+                g = g.reshaped(&mut world.rng);
+            }
             world.bank.push(g.clone());
             world.spore(g);
         }
@@ -415,10 +419,12 @@ mod tests {
     fn the_ark_holds_living_genomes() {
         let ark = unpack(ARK);
         assert!(ark.len() >= 20, "{} genomes", ark.len());
-        pm_new(2, 40, 1);
-        for _ in 0..300 {
-            pm_step();
+        for from in [1, 2] {
+            pm_new(2, 40, from);
+            for _ in 0..300 {
+                pm_step();
+            }
+            assert!(with(|a| a.world.agents.len()) > 15);
         }
-        assert!(with(|a| a.world.agents.len()) > 15);
     }
 }

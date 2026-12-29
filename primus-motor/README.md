@@ -25,7 +25,7 @@ To build it yourself on Arch:
 ```sh
 sudo pacman -S --needed rustup && rustup default stable
 ./build.sh                                   # writes dist/index.html
-cargo test --release                         # 26 tests, about ten seconds
+cargo test --release                         # 27 tests, about ten seconds
 cargo run --release --bin lab -- controls 1500
 ```
 

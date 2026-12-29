@@ -876,4 +876,28 @@ mod tests {
         }
         assert_eq!(w.species.iter().map(|s| s.count).sum::<usize>(), w.agents.len());
     }
+
+    #[test]
+    fn slim_bodies_fit_through_gaps_that_wide_ones_do_not() {
+        let mut place = Place::new(1);
+        for (k, rock) in place.rock.iter_mut().enumerate() {
+            // A wall with a gap of three.
+            *rock = (100..103).contains(&(k % W)) && (k / W).abs_diff(96) > 1;
+        }
+        place.survey();
+        let mut w = World::new(1, 0, Rules::default());
+        let mut far = |fold, girth| {
+            let shoot = Shoot { id: 1, fold, from: 0.5, angle: 0.0, length: 1.0, girth, curl: 0.0 };
+            let mind = Mind::cast(Genome { shoots: vec![shoot], ..Genome::founder() }, 40);
+            let mut a = w.hatch(mind, 85.0, 96.5, 1.0);
+            a.heading = 0.0;
+            for _ in 0..60 {
+                a.x += 0.6;
+                a.settle_on(&place);
+            }
+            a.x
+        };
+        let (worm, star) = (far(1.0, 0.1), far(5.0, 0.16));
+        assert!(worm > 110.0 && star < 101.0, "worm got to {worm}, star to {star}");
+    }
 }

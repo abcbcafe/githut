@@ -548,7 +548,8 @@ function senseName(g) {
 function actName(g) {
   const move = Math.abs(g.turn) > .28 ? (g.turn > 0 ? 'left' : 'right') : g.go > 2.3 ? 'dash' : g.go > .35 ? 'forward' : g.go < -.35 ? 'back' : '';
   const words = [move, g.feed > .3 && 'feed', g.bite > .3 && 'bite'].filter(Boolean);
-  const text = words.length ? words.join(' + ') : 'rest';
+  const slight = Math.abs(g.turn) > .05 && Math.abs(g.turn) <= .28 ? `, slightly ${g.turn > 0 ? 'left' : 'right'}` : '';
+  const text = (words.length ? words.join(' + ') : 'rest') + slight;
   return text[0].toUpperCase() + text.slice(1);
 }
 

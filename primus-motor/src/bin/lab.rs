@@ -193,12 +193,13 @@ fn evolve(ticks: u64, out: &str) {
 /// and deaths but no reason for any of them. Reads the last checkpoint `evolve` saved.
 fn drift(from: &str) {
     let read = |what: &str, k: usize| unpack(&std::fs::read(format!("{from}/{what}-{k}.bin")).expect("run `lab evolve` first"));
-    let ends: Vec<(Vec<Genome>, Vec<Genome>)> = (0..4).map(|k| (read("genomes", k), read("shadow", k))).collect();
+    let measure = |g: Vec<Genome>| -> Vec<Vec<f64>> { g.iter().map(|g| self::features(g).iter().map(|f| f.1).collect()).collect() };
+    let ends = parallel((0..4).collect(), |k| (measure(read("genomes", k)), measure(read("shadow", k))));
     let features = features(&Genome::founder());
     println!("{:16} {:>8}   {:>24}   {:>24}", "", "founder", "living, per world", "neutral shadow");
     for (k, (name, founder)) in features.iter().enumerate() {
-        let column = |f: fn(&(Vec<Genome>, Vec<Genome>)) -> &Vec<Genome>| -> String {
-            ends.iter().map(|e| format!("{:6.2}", mean(f(e).iter().map(|g| self::features(g)[k].1)))).collect()
+        let column = |f: fn(&(Vec<Vec<f64>>, Vec<Vec<f64>>)) -> &Vec<Vec<f64>>| -> String {
+            ends.iter().map(|e| format!("{:6.2}", mean(f(e).iter().map(|g| g[k])))).collect()
         };
         println!("{name:16} {founder:8.2}   {:>24}   {:>24}", column(|e| &e.0), column(|e| &e.1));
     }
@@ -305,8 +306,7 @@ fn bodies(ticks: u64) {
 }
 
 /// How do they get about? Every body is followed for windows of 60 ticks. It circles if it made at
-/// least one full turn and ended up within twice its own reach of where it began. Also what
-/// turning and travelling bring in: ground newly covered per unit of effort.
+/// least one full turn and ended up within twice its own reach of where it began.
 fn motion(ticks: u64, from: &str) {
     const WINDOW: u64 = 60;
     let ark = unpack(include_bytes!("../../assets/ark.bin"));
@@ -324,29 +324,17 @@ fn motion(ticks: u64, from: &str) {
         // Windows, circling ones, other ones that got nowhere, acts that turn, distance, how many
         // of the windows are of rooted bodies, and how many of those circle.
         let mut sums = [[0.0f64; 7]; 2];
-        // Ground gained, effort and ticks, turning on the spot and travelling.
-        let mut gains = [[0.0f64; 3]; 2];
         let mut kinds: BTreeMap<u32, [f64; 2]> = BTreeMap::new();
         let mut tracks: BTreeMap<u32, [f64; 5]> = BTreeMap::new();
-        let mut before: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
         for t in 0..ticks {
             w.step();
             let late = (2 * t / ticks) as usize;
             for a in &w.agents {
-                let act = a.act();
-                let turns = act.turn.abs() > 0.3;
+                let turns = a.act().turn.abs() > 0.3;
                 let e = tracks.entry(a.id).or_insert([0.0; 5]);
                 let step = [ring(a.x - a.px, W), ring(a.y - a.py, H), wrap_angle(a.heading - a.ph), turns as u8 as f64, 1.0];
                 e.iter_mut().zip(step).for_each(|(e, s)| *e += s);
-                if let Some(old) = before.get(&a.id) {
-                    let way = if turns && act.go.abs() < 1.0 { 0 } else if !turns && act.go > 0.8 { 1 } else { 2 };
-                    if way < 2 && a.size() > 12 {
-                        let fresh = a.ground.iter().filter(|k| !old.contains(k)).count() as f64;
-                        gains[way].iter_mut().zip([fresh, a.organs.efforts[a.action], 1.0]).for_each(|(g, x)| *g += x);
-                    }
-                }
             }
-            before = w.agents.iter().map(|a| (a.id, a.ground.clone())).collect();
             if (t + 1) % WINDOW == 0 {
                 for a in &w.agents {
                     let e = tracks[&a.id];
@@ -367,7 +355,7 @@ fn motion(ticks: u64, from: &str) {
                 tracks.clear();
             }
         }
-        (sums, gains, kinds)
+        (sums, kinds)
     });
     println!("from {from}, {ticks} ticks, 4 worlds, in windows of {WINDOW} ticks");
     for (q, half) in ["first half", "second half"].iter().enumerate() {
@@ -378,12 +366,8 @@ fn motion(ticks: u64, from: &str) {
             100.0 * s[1] / n, 100.0 * s[2] / n, 100.0 * s[3] / n, s[4] / n, 100.0 * s[5] / n, 100.0 * s[6] / s[5].max(1.0)
         );
     }
-    let common: Vec<f64> = runs.iter().flat_map(|r| r.2.values()).filter(|k| k[0] >= 20.0).map(|k| k[1] / k[0]).collect();
+    let common: Vec<f64> = runs.iter().flat_map(|r| r.1.values()).filter(|k| k[0] >= 20.0).map(|k| k[1] / k[0]).collect();
     println!("species seen in 20 windows or more, second half: {}, circling a third of the time or more: {}", common.len(), common.iter().filter(|&&x| x > 0.33).count());
-    for (k, way) in ["turning on the spot", "travelling"].iter().enumerate() {
-        let g: Vec<f64> = (0..3).map(|i| runs.iter().map(|r| r.1[k][i]).sum()).collect();
-        println!("{way:20} new ground per tick {:5.2}, effort {:4.2}, per effort {:5.2}", g[0] / g[2], g[1] / g[2], g[0] / g[1]);
-    }
 }
 
 /// Everything about a genome that can be averaged over a population.

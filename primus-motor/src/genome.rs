@@ -88,6 +88,9 @@ pub struct Sense {
 }
 
 /// One thing the body can do in a tick. What it is good for has to be learned.
+///
+/// Bodies are symmetric, and so is what they can do: a gene for an act that turns is expressed twice,
+/// once to either side, with the same id. An act without a turn is exactly straight.
 #[derive(Clone, Copy, Debug)]
 pub struct Act {
     pub id: u32,
@@ -98,10 +101,9 @@ pub struct Act {
 }
 
 impl Act {
-    /// Energy per unit of metabolic mass, relative to merely existing. A body that holds on to the
-    /// ground is only partly `free` to move, and pays only for that part.
-    pub fn effort(&self, free: f64) -> f64 {
-        0.6 + free * (0.34 * self.go * self.go + 0.75 * self.turn.abs()) + self.feed + 1.2 * self.bite
+    /// Energy per unit of metabolic mass, relative to merely existing.
+    pub fn effort(&self) -> f64 {
+        0.6 + 0.34 * self.go * self.go + 0.75 * self.turn.abs() + self.feed + 1.2 * self.bite
     }
 }
 
@@ -266,7 +268,7 @@ impl Genome {
                 sense(8, Kind::Gut, 0.0, 1.0, 0.0, 0.0, 0.20),
                 sense(9, Kind::Whiff, ALGAE, 0.12, 0.0, 0.0, 0.08),
             ],
-            acts: vec![act(1, 0.0, 0.0, 0.0), act(2, 1.5, 0.0, 0.0), act(3, 0.7, 0.7, 0.0), act(4, 0.7, -0.7, 0.0), act(5, 0.0, 0.0, 1.0), act(6, 3.0, 0.0, 0.0)],
+            acts: vec![act(1, 0.0, 0.0, 0.0), act(2, 1.5, 0.0, 0.0), act(3, 0.7, 0.7, 0.0), act(3, 0.7, -0.7, 0.0), act(4, 0.0, 0.0, 1.0), act(5, 3.0, 0.0, 0.0)],
             enzymes: vec![Enzyme { id: 1, at: ALGAE, breadth: 0.06, share: 1.0 }],
             shoots: vec![Shoot { id: 1, fold: 1.0, from: 0.5, angle: 0.0, length: 1.0, girth: 0.9, curl: 0.0 }],
             t: std::array::from_fn(|i| TRAITS[i].founder),
@@ -296,7 +298,7 @@ impl Genome {
         g.t[ROOT] = 0.8;
         g.t[CAST] = 18.0;
         // Who stays in one place meets few situations, and stays small.
-        g.t[MATURITY] = 7.0;
+        g.t[MATURITY] = 8.0;
         g
     }
 
@@ -326,7 +328,7 @@ impl Genome {
         for s in g.senses.iter_mut().filter(|s| s.tune == ALGAE && s.kind != Kind::Taste) {
             (s.tune, s.focus) = (0.40, 0.09);
         }
-        g.acts.push(Act { id: 7, go: 1.2, turn: 0.0, feed: 0.0, bite: 1.0 });
+        g.acts.push(Act { id: 6, go: 1.2, turn: 0.0, feed: 0.0, bite: 1.0 });
         g.enzymes = vec![Enzyme { id: 3, at: 0.40, breadth: 0.07, share: 1.0 }];
         g.shoots = vec![
             Shoot { id: 5, fold: 1.0, from: 0.5, angle: 0.0, length: 1.8, girth: 0.25, curl: 0.0 },
@@ -378,7 +380,7 @@ impl Genome {
 
     /// The act this body travels with: the straightest, cheapest way of getting somewhere.
     pub fn gait(&self) -> usize {
-        let worth = |a: &Act| a.go * a.turn.cos().max(0.0).powi(4) / a.effort(1.0);
+        let worth = |a: &Act| a.go * a.turn.cos().max(0.0).powi(4) / a.effort();
         (0..self.acts.len()).max_by(|&i, &j| worth(&self.acts[i]).total_cmp(&worth(&self.acts[j]))).unwrap()
     }
 
@@ -398,13 +400,14 @@ impl Genome {
     pub fn bud(&self, mate: Option<&Genome>, pace: f64, rng: &mut Rng) -> Offspring {
         let own = |n: usize| (0..n).map(Some);
         let mut senses: Vec<_> = self.senses.iter().copied().zip(own(self.senses.len())).collect();
-        let mut acts: Vec<_> = self.acts.iter().copied().zip(own(self.acts.len())).collect();
+        let mut acts = one_sided(&self.acts);
         let mut enzymes: Vec<_> = self.enzymes.iter().copied().zip(own(self.enzymes.len())).collect();
         let mut shoots: Vec<_> = self.shoots.iter().copied().zip(own(self.shoots.len())).collect();
         let mut t = self.t;
         if let Some(m) = mate {
             mix(&mut senses, &m.senses, |g| g.id, rng);
-            mix(&mut acts, &m.acts, |g| g.id, rng);
+            let theirs: Vec<_> = one_sided(&m.acts).into_iter().map(|a| a.0).collect();
+            mix(&mut acts, &theirs, |g| g.id, rng);
             mix(&mut enzymes, &m.enzymes, |g| g.id, rng);
             mix(&mut shoots, &m.shoots, |g| g.id, rng);
             for (x, y) in t.iter_mut().zip(&m.t) {
@@ -446,7 +449,11 @@ impl Genome {
         restructure(&mut acts, 0.05 * k, 2, rng, |a, id, rng| {
             a.id = id;
             a.mutate(6.0, rng);
+            if rng.f() < 0.25 {
+                a.turn = if a.turn > 0.0 { 0.0 } else { LEAST_TURN + rng.f() };
+            }
         });
+        let acts = self.both_sides(acts);
         restructure(&mut enzymes, 0.05 * k, 1, rng, |e, id, rng| {
             e.id = id;
             e.mutate(6.0, rng);
@@ -486,13 +493,27 @@ impl Genome {
         }
     }
 
+    /// The acts that these genes stand for, and which of its mother's acts each one was.
+    fn both_sides(&self, genes: Vec<(Act, Option<usize>)>) -> Vec<(Act, Option<usize>)> {
+        let mut acts = Vec::with_capacity(2 * genes.len());
+        for (a, from) in genes {
+            acts.push((a, from));
+            if a.turn > 0.0 {
+                let other = |i: usize| (0..self.acts.len()).find(|&j| j != i && self.acts[j].id == self.acts[i].id);
+                acts.push((Act { turn: -a.turn, ..a }, from.and_then(other)));
+            }
+        }
+        acts
+    }
+
     /// How different two genomes are. About 1 separates species.
     pub fn distance(&self, o: &Genome) -> f64 {
         let traits: f64 = (0..T).map(|i| TRAITS[i].distance(self.t[i], o.t[i])).sum::<f64>();
         let senses = unshared(&self.senses, &o.senses, |s| s.id, |a, b| {
             (a.kind != b.kind) as u8 as f64 + 2.0 * apart(a.tune, b.tune) * (a.focus.min(b.focus) < 0.4) as u8 as f64 + (a.angle - b.angle).sin().abs() * 0.5
         });
-        let acts = unshared(&self.acts, &o.acts, |a| a.id, |a, b| {
+        let genes = |g: &Genome| one_sided(&g.acts).into_iter().map(|a| a.0).collect::<Vec<_>>();
+        let acts = unshared(&genes(self), &genes(o), |a| a.id, |a, b| {
             0.25 * (a.go - b.go).abs() + 0.3 * (a.turn - b.turn).abs() + 0.5 * (a.feed - b.feed).abs() + (a.bite - b.bite).abs()
         });
         // What it eats matters more than how its gut is put together.
@@ -597,7 +618,11 @@ impl Sense {
 impl Act {
     fn mutate(&mut self, k: f64, rng: &mut Rng) {
         self.go = (self.go + 0.05 * k * rng.normal()).clamp(-2.0, 5.0);
-        self.turn = (self.turn + 0.03 * k * rng.normal()).clamp(-3.0, 3.0);
+        // How sharply it turns can drift, but straight stays straight. When every act drifted a little
+        // to one side, whole lineages ended up going round in circles for no benefit at all.
+        if self.turn > 0.0 {
+            self.turn = (self.turn * (0.05 * k * rng.normal()).exp()).clamp(LEAST_TURN, 1.6);
+        }
         self.feed = (self.feed + 0.03 * k * rng.normal()).clamp(0.0, 1.0);
         self.bite = (self.bite + 0.03 * k * rng.normal()).clamp(0.0, 1.0);
     }
@@ -682,6 +707,15 @@ fn restructure<G: Copy>(genes: &mut Vec<(G, Option<usize>)>, p: f64, least: usiz
     }
 }
 
+/// The least that an act can turn, in radians, if it turns at all.
+const LEAST_TURN: f64 = 0.1;
+
+/// Genes for acts, and where in the list they are expressed: of two mirror images, the first.
+fn one_sided(acts: &[Act]) -> Vec<(Act, Option<usize>)> {
+    let first = |i: usize| acts[..i].iter().all(|a| a.id != acts[i].id);
+    (0..acts.len()).filter(|&i| first(i)).map(|i| (Act { turn: acts[i].turn.abs(), ..acts[i] }, Some(i))).collect()
+}
+
 /// Genes without a counterpart, plus how far the counterparts have drifted.
 fn unshared<G>(a: &[G], b: &[G], id: impl Fn(&G) -> u32, drift: impl Fn(&G, &G) -> f64) -> f64 {
     let mut d = 0.0;
@@ -760,6 +794,23 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn what_turns_left_can_turn_right_and_straight_stays_straight() {
+        let mut rng = Rng::new(5);
+        let mut mother = Genome::founder();
+        for _ in 0..400 {
+            let c = mother.bud(None, 2.0, &mut rng);
+            for (a, from) in c.genome.acts.iter().zip(&c.acts) {
+                let twins = c.genome.acts.iter().filter(|b| b.id == a.id);
+                assert!(twins.map(|b| b.turn).sum::<f64>() == 0.0, "one-sided: {:?}", c.genome.acts);
+                // Knowledge of a turn to the left stays with the turn to the left.
+                assert!(from.is_none_or(|i| mother.acts[i].turn * a.turn >= 0.0));
+            }
+            mother = c.genome;
+        }
+        assert!(mother.acts.iter().any(|a| a.turn == 0.0) && mother.acts.iter().any(|a| a.turn > 0.0));
     }
 
     #[test]

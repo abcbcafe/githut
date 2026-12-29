@@ -91,7 +91,7 @@ exchanged between related bodies that are close together:
   warmth, current, rock, pain, gut, an inner clock), each with its own tuning, angle, reach and
   acuity. Every sense costs energy.
 - **Actions.** Any mixture of moving, turning, feeding and biting. What an action is good for is not
-  written anywhere; each mind has to find out.
+  written anywhere; each mind has to find out. One gene for a turn gives a turn to either side.
 - **Enzymes.** Each digests what lies near it on a chemistry wheel. Narrow ones do it better, and all
   share one gut.
 
@@ -125,7 +125,7 @@ The world knows nothing of plans, only of the body that results:
 - The mouth is at the front. A bite can land on any part of a body, so spread ones are easier prey.
 - Bodies push each other where they really touch, so a small one can sit inside a ring. A worm of 40
   cells gets through a gap three wide that stops a star of 40.
-- A body that holds on to the ground is neither carried off nor pushed around, but hardly moves.
+- A body that holds on to the ground is neither carried off nor pushed around, but hardly travels or turns.
 - Young that stay attached share energy with their mother, in both directions.
 
 How much is it worth? The same creatures, alike in every gene but those for shape, in the same 32

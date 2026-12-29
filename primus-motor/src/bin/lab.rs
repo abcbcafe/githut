@@ -11,14 +11,17 @@
 //! - `controls`, `rivals`, `compass`, `corridor`: what each part of the theory is worth
 //!   (`controls 1500 evolved` asks it of the ark's genomes instead of the founders)
 //! - `bodies`: the same creatures with different shapes
+//! - `motion`: how they get about, and how many go in circles (`motion 3000 evolved`, or `first`)
 //! - `shapes <file.svg>`: what the founders, the ark and random mutants grow into
 
 use primus_motor::genome::*;
 use primus_motor::math::Rng;
 use primus_motor::mind::*;
+use primus_motor::place::{ring, H, W};
 use primus_motor::trials::corridor;
 use primus_motor::web::unpack;
 use primus_motor::world::*;
+use std::collections::BTreeMap;
 use std::time::Instant;
 
 /// Worlds that were never looked at while the parameters were being chosen (those were 0 to 999).
@@ -41,8 +44,9 @@ fn main() {
         "corridor" => corridors(),
         "ceiling" => ceiling(),
         "bodies" => bodies(ticks(1500)),
+        "motion" => motion(ticks(3000), std::env::args().nth(3).as_deref().unwrap_or("shapes")),
         "shapes" => shapes(args.get(2).map_or("target/shapes.svg", |s| s.as_str())),
-        _ => eprintln!("unknown experiment {what:?}: use ecology, evolve, drift, garden, ark, growth, ceiling, controls, rivals, compass, corridor, bodies or shapes"),
+        _ => eprintln!("unknown experiment {what:?}: use ecology, evolve, drift, garden, ark, growth, ceiling, controls, rivals, compass, corridor, bodies, motion or shapes"),
     }
 }
 
@@ -297,6 +301,88 @@ fn bodies(ticks: u64) {
             let (d, sd) = spread(&of(p).zip(of(0)).map(|(a, b)| a - b).collect::<Vec<_>>());
             println!("{home:14} {plan:15} {m:5.0} ± {se:3.0}   {d:+5.0} ± {sd:3.0}");
         }
+    }
+}
+
+/// How do they get about? Every body is followed for windows of 60 ticks. It circles if it made at
+/// least one full turn and ended up within twice its own reach of where it began. Also what
+/// turning and travelling bring in: ground newly covered per unit of effort.
+fn motion(ticks: u64, from: &str) {
+    const WINDOW: u64 = 60;
+    let ark = unpack(include_bytes!("../../assets/ark.bin"));
+    let runs = parallel((0..4u64).collect(), |seed| {
+        let first = from == "first";
+        let mut w = World::new(FRESH + seed, if first { 44 } else { 0 }, Rules { ceiling: 100, ..Rules::default() });
+        for _ in 0..if first { 0 } else { 44 } {
+            let mut g = ark[w.rng.below(ark.len())].clone();
+            if from == "shapes" {
+                g = g.reshaped(&mut w.rng);
+            }
+            w.bank.push(g.clone());
+            w.spore(g);
+        }
+        // Windows, circling ones, other ones that got nowhere, acts that turn, distance, how many
+        // of the windows are of rooted bodies, and how many of those circle.
+        let mut sums = [[0.0f64; 7]; 2];
+        // Ground gained, effort and ticks, turning on the spot and travelling.
+        let mut gains = [[0.0f64; 3]; 2];
+        let mut kinds: BTreeMap<u32, [f64; 2]> = BTreeMap::new();
+        let mut tracks: BTreeMap<u32, [f64; 5]> = BTreeMap::new();
+        let mut before: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+        for t in 0..ticks {
+            w.step();
+            let late = (2 * t / ticks) as usize;
+            for a in &w.agents {
+                let act = a.act();
+                let turns = act.turn.abs() > 0.3;
+                let e = tracks.entry(a.id).or_insert([0.0; 5]);
+                let step = [ring(a.x - a.px, W), ring(a.y - a.py, H), wrap_angle(a.heading - a.ph), turns as u8 as f64, 1.0];
+                e.iter_mut().zip(step).for_each(|(e, s)| *e += s);
+                if let Some(old) = before.get(&a.id) {
+                    let way = if turns && act.go.abs() < 1.0 { 0 } else if !turns && act.go > 0.8 { 1 } else { 2 };
+                    if way < 2 && a.size() > 12 {
+                        let fresh = a.ground.iter().filter(|k| !old.contains(k)).count() as f64;
+                        gains[way].iter_mut().zip([fresh, a.organs.efforts[a.action], 1.0]).for_each(|(g, x)| *g += x);
+                    }
+                }
+            }
+            before = w.agents.iter().map(|a| (a.id, a.ground.clone())).collect();
+            if (t + 1) % WINDOW == 0 {
+                for a in &w.agents {
+                    let e = tracks[&a.id];
+                    if e[4] < WINDOW as f64 {
+                        continue;
+                    }
+                    let far = e[0].hypot(e[1]) / a.mind.form.reach;
+                    let circles = far < 2.0 && e[2].abs() > std::f64::consts::TAU;
+                    let rooted = a.mind.genome.t[ROOT] > 0.4;
+                    let row = [1.0, circles as u8 as f64, (far < 1.0 && !circles) as u8 as f64, e[3] / e[4], far, rooted as u8 as f64, (rooted && circles) as u8 as f64];
+                    sums[late].iter_mut().zip(row).for_each(|(s, x)| *s += x);
+                    if late == 1 {
+                        let k = kinds.entry(a.species).or_default();
+                        k[0] += 1.0;
+                        k[1] += circles as u8 as f64;
+                    }
+                }
+                tracks.clear();
+            }
+        }
+        (sums, gains, kinds)
+    });
+    println!("from {from}, {ticks} ticks, 4 worlds, in windows of {WINDOW} ticks");
+    for (q, half) in ["first half", "second half"].iter().enumerate() {
+        let s: Vec<f64> = (0..7).map(|k| runs.iter().map(|r| r.0[q][k]).sum()).collect();
+        let n = s[0].max(1.0);
+        println!(
+            "{half:12} {n:6.0} windows: circling {:4.1}%, otherwise in place {:4.1}%, acts that turn {:4.1}%, mean distance {:4.1} reaches | rooted {:4.1}%, of which circling {:4.1}%",
+            100.0 * s[1] / n, 100.0 * s[2] / n, 100.0 * s[3] / n, s[4] / n, 100.0 * s[5] / n, 100.0 * s[6] / s[5].max(1.0)
+        );
+    }
+    let common: Vec<f64> = runs.iter().flat_map(|r| r.2.values()).filter(|k| k[0] >= 20.0).map(|k| k[1] / k[0]).collect();
+    println!("species seen in 20 windows or more, second half: {}, circling a third of the time or more: {}", common.len(), common.iter().filter(|&&x| x > 0.33).count());
+    for (k, way) in ["turning on the spot", "travelling"].iter().enumerate() {
+        let g: Vec<f64> = (0..3).map(|i| runs.iter().map(|r| r.1[k][i]).sum()).collect();
+        println!("{way:20} new ground per tick {:5.2}, effort {:4.2}, per effort {:5.2}", g[0] / g[2], g[1] / g[2], g[0] / g[1]);
     }
 }
 

@@ -236,11 +236,14 @@ pub struct Form {
     pub nose: f64,
     /// Width across the direction of travel: what the water has to get around.
     pub slip: f64,
+    /// How far its tissue is from the middle, typically, in units of the world: what has to be
+    /// swung through the water to turn.
+    pub swing: f64,
 }
 
 impl Default for Form {
     fn default() -> Self {
-        Form { reach: 0.5, nose: 0.3, slip: 1.0 }
+        Form { reach: 0.5, nose: 0.3, slip: 1.0, swing: 0.3 }
     }
 }
 
@@ -411,8 +414,9 @@ impl Mind {
         // A round body has a mean square of a quarter of its area over pi. A real one
         // is pressed together a little; everything is measured against that, plus a cell's width.
         let round = 0.19 * n * ROOM / std::f64::consts::PI + 0.08;
-        let (mut yy, mut far, mut nose) = (0.08, 0.0f64, 0.0f64);
+        let (mut xx, mut yy, mut far, mut nose) = (0.08, 0.08, 0.0f64, 0.0f64);
         for c in &self.cells {
+            xx += c.x * c.x / n;
             yy += c.y * c.y / n;
             far = far.max(c.x * c.x + c.y * c.y);
             if c.y.abs() < 0.7 {
@@ -420,8 +424,9 @@ impl Mind {
             }
         }
         // Bare limbs have to be dragged through the water too.
-        let (mut bare, mut k) = (0.0, 1e-9);
+        let (mut long, mut bare, mut k) = (0.0, 0.0, 1e-9);
         for (x, y) in self.limbs(1.0) {
+            long += x * x;
             bare += y * y;
             k += 1.0;
             far = far.max(x * x + y * y);
@@ -434,6 +439,7 @@ impl Mind {
             reach: far.sqrt() + 0.4,
             nose: nose + 0.3,
             slip: (yy.max(bare / k) / round).sqrt().max(0.4),
+            swing: (xx + yy).max((long + bare) / k).sqrt(),
         }
     }
 }

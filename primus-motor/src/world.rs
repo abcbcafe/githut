@@ -16,7 +16,8 @@ const CELL_YIELD: f64 = 0.1;
 const BURN: f64 = 0.006;
 const MOUTHFUL: f64 = 0.1;
 const BITE: f64 = 0.2;
-const LEAF_GAIN: f64 = 0.05;
+/// Energy that leaves make per patch of ground in full light.
+const LEAF_GAIN: f64 = 0.033;
 /// Leaves need what the dead leave behind: detritus used per unit of energy made, and the density
 /// at which they work at half speed.
 const FERTILISER: f64 = 0.3;
@@ -25,6 +26,9 @@ const HALF: f64 = 0.08;
 const YOLK: f64 = 12.0;
 /// How far a drifting body goes per unit of current.
 const DRAG: f64 = 0.25;
+/// How fast a turn of one radian per tick can swing tissue through the water: about as fast as the
+/// same effort would carry the body forwards.
+const SWING: f64 = 1.2;
 /// How much of the difference in reserves flows between attached bodies per tick.
 const SHARING: f64 = 0.03;
 /// What throwing a child costs per unit of distance.
@@ -72,7 +76,7 @@ pub struct Organs {
     /// Share of each food's energy this gut can use.
     pub diet: [f64; 3],
     pub upkeep: f64,
-    efforts: Vec<f64>,
+    pub efforts: Vec<f64>,
 }
 
 impl Organs {
@@ -85,7 +89,7 @@ impl Organs {
             tastes: g.senses.iter().map(|s| CHEM.map(|c| match_(c, s.tune, s.focus))).collect(),
             diet: CHEM.map(|c| g.digests(c)),
             upkeep: g.upkeep(),
-            efforts: g.acts.iter().map(|a| frame * a.effort()).collect(),
+            efforts: g.acts.iter().map(|a| frame * a.effort(1.0 - g.t[ROOT])).collect(),
         }
     }
 }
@@ -517,9 +521,14 @@ impl World {
         a.fed = 0.0;
         let act = a.act();
         let (g, form) = (&a.mind.genome, a.mind.form);
-        // Slim bodies slip through the water and bend into a turn. Wide ones have to be swung round.
+        // Slim bodies slip through the water.
         let go = act.go * (1.0 - 0.5 * g.t[SHELL]) * (1.0 - g.t[ROOT]) / form.slip.sqrt();
-        a.heading = wrap_angle(a.heading + act.turn / form.slip.max(1.0).sqrt());
+        // To turn is to swing the whole body through the water, or, for slim ones on their way, to
+        // bend into a curve. Without this, long arms were windmills: turning on the spot brought
+        // more fresh ground than travelling, for less, and evolution ended in bodies that spun.
+        let wide = form.slip.max(1.0);
+        let most = (SWING * act.turn.abs() / wide.sqrt() + go.abs() / wide) / form.swing;
+        a.heading = wrap_angle(a.heading + act.turn.clamp(-most, most) * (1.0 - g.t[ROOT]));
         let drag = DRAG * (1.0 - g.t[ROOT]);
         let leaf = g.t[LEAF];
         let (u, v) = self.place.current(a.x, a.y);
@@ -696,7 +705,8 @@ impl World {
                     n += 1.0;
                 });
                 let rich = rot / (rot + HALF * n);
-                let made = LEAF_GAIN * self.rules.sunlight * a.mass() * leaf * rich * light / f64::max(n, 1.0);
+                // Light falls on ground, so it is the ground covered that counts, not the mass.
+                let made = LEAF_GAIN * self.rules.sunlight * leaf * rich * light;
                 let made = made.min((a.capacity() - a.energy).max(0.0)).min(rot / FERTILISER);
                 if made > 0.0 {
                     let left = (1.0 - FERTILISER * made / rot) as f32;
@@ -826,7 +836,7 @@ fn think(a: &mut Agent, o: Obs, rules: &Rules, tick: u32, rng: &mut Rng) {
         a.percept.grown += 1;
     }
     // Simplify: one candidate pair per tick, and twice as many while resting.
-    for _ in 0..if a.act().effort() < 0.75 { 2 } else { 1 } {
+    for _ in 0..if a.act().effort(1.0) < 0.75 { 2 } else { 1 } {
         if a.mind.reduce(rng) {
             a.energy += CELL_YIELD;
         }

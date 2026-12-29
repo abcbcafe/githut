@@ -98,9 +98,10 @@ pub struct Act {
 }
 
 impl Act {
-    /// Energy per unit of metabolic mass, relative to merely existing.
-    pub fn effort(&self) -> f64 {
-        0.6 + 0.34 * self.go * self.go + 0.75 * self.turn.abs() + self.feed + 1.2 * self.bite
+    /// Energy per unit of metabolic mass, relative to merely existing. A body that holds on to the
+    /// ground is only partly `free` to move, and pays only for that part.
+    pub fn effort(&self, free: f64) -> f64 {
+        0.6 + free * (0.34 * self.go * self.go + 0.75 * self.turn.abs()) + self.feed + 1.2 * self.bite
     }
 }
 
@@ -294,6 +295,8 @@ impl Genome {
         g.t[LEAF] = 0.5;
         g.t[ROOT] = 0.8;
         g.t[CAST] = 18.0;
+        // Who stays in one place meets few situations, and stays small.
+        g.t[MATURITY] = 7.0;
         g
     }
 
@@ -375,7 +378,7 @@ impl Genome {
 
     /// The act this body travels with: the straightest, cheapest way of getting somewhere.
     pub fn gait(&self) -> usize {
-        let worth = |a: &Act| a.go * a.turn.cos().max(0.0).powi(4) / a.effort();
+        let worth = |a: &Act| a.go * a.turn.cos().max(0.0).powi(4) / a.effort(1.0);
         (0..self.acts.len()).max_by(|&i, &j| worth(&self.acts[i]).total_cmp(&worth(&self.acts[j]))).unwrap()
     }
 

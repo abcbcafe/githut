@@ -118,7 +118,7 @@ mind tend to become neighbours in the flesh.
 The world knows nothing of plans, only of the body that results:
 
 - It eats from, shades and smells of the ground it actually covers. Spread bodies cover more.
-- Width across the direction of travel slows it down, and mass far from the middle slows its turning.
+- Width across the direction of travel slows it down and slows its turning. Slim bodies bend.
 - The mouth is at the front. A bite can land on any part of a body, so spread ones are easier prey.
 - Bodies push each other where they really touch, so a small one can sit inside a ring. Limbs do not
   go through rock, and wide bodies do not fit through narrow gaps.

@@ -236,13 +236,11 @@ pub struct Form {
     pub nose: f64,
     /// Width across the direction of travel: what the water has to get around.
     pub slip: f64,
-    /// Distance of its mass from the middle: what has to be swung round to turn.
-    pub swing: f64,
 }
 
 impl Default for Form {
     fn default() -> Self {
-        Form { reach: 0.5, nose: 0.3, slip: 1.0, swing: 1.0 }
+        Form { reach: 0.5, nose: 0.3, slip: 1.0 }
     }
 }
 
@@ -410,29 +408,32 @@ impl Mind {
 
     fn measure(&self) -> Form {
         let n = self.cells.len() as f64;
-        // A round body has a mean square of a quarter of its area over pi on each axis. A real one
+        // A round body has a mean square of a quarter of its area over pi. A real one
         // is pressed together a little; everything is measured against that, plus a cell's width.
         let round = 0.19 * n * ROOM / std::f64::consts::PI + 0.08;
-        let (mut xx, mut yy, mut far, mut nose) = (0.08, 0.08, 0.0f64, 0.0f64);
+        let (mut yy, mut far, mut nose) = (0.08, 0.0f64, 0.0f64);
         for c in &self.cells {
-            xx += c.x * c.x / n;
             yy += c.y * c.y / n;
             far = far.max(c.x * c.x + c.y * c.y);
             if c.y.abs() < 0.7 {
                 nose = nose.max(c.x);
             }
         }
-        for (x, y) in self.limbs(2.0) {
+        // Bare limbs have to be dragged through the water too.
+        let (mut bare, mut k) = (0.0, 1e-9);
+        for (x, y) in self.limbs(1.0) {
+            bare += y * y;
+            k += 1.0;
             far = far.max(x * x + y * y);
             if y.abs() < 0.4 {
                 nose = nose.max(x);
             }
         }
+        // No upper limit: in an earlier version there was one, and evolution grew right past it.
         Form {
             reach: far.sqrt() + 0.4,
             nose: nose + 0.3,
-            slip: (yy / round).sqrt().clamp(0.4, 3.0),
-            swing: (0.5 * (xx + yy) / round).sqrt().clamp(0.7, 4.0),
+            slip: (yy.max(bare / k) / round).sqrt().max(0.4),
         }
     }
 }

@@ -695,7 +695,7 @@ function genes() {
   const moved_ = TRAITS.map(([name, size, ratio], i) => { const [a, b] = [founder.traits[i], g.traits[i]], d = i ? (ratio ? Math.abs(Math.log(b / a)) : Math.abs(b - a)) / size : 0; return [d, name, a, b]; }).filter(x => x[0] > .3).sort((a, b) => b[0] - a[0]).slice(0, 7);
   if (founder.plan !== g.plan) moved_.unshift([9, 'body', founder.plan, g.plan]);
   $('since').textContent = `Changed since the first ${founder.plan}`;
-  $('plan').textContent = `Body plan: ${g.plan}, ${g.shoots.length} ${g.shoots.length === 1 ? 'order' : 'orders'} of branching`;
+  $('plan').textContent = `Body plan: ${g.plan}${g.shoots.length > 1 ? `, ${g.shoots.length} orders of branching` : ''}`;
   $('changed').innerHTML = moved_.length ? moved_.map(([, name, a, b]) => `<div><dt>${name}</dt><dd>${figure(a)} <span aria-label="to">→</span> ${figure(b)}</dd></div>`).join('') : '<div><dt>Nothing much yet. It is close to the first cell.</dt></div>';
 }
 let panelAt = 0;

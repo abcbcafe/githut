@@ -517,9 +517,9 @@ impl World {
         a.fed = 0.0;
         let act = a.act();
         let (g, form) = (&a.mind.genome, a.mind.form);
-        // Slim bodies slip through the water; long ones are slow to turn.
+        // Slim bodies slip through the water and bend into a turn. Wide ones have to be swung round.
         let go = act.go * (1.0 - 0.5 * g.t[SHELL]) * (1.0 - g.t[ROOT]) / form.slip.sqrt();
-        a.heading = wrap_angle(a.heading + act.turn / form.swing.sqrt());
+        a.heading = wrap_angle(a.heading + act.turn / form.slip.max(1.0).sqrt());
         let drag = DRAG * (1.0 - g.t[ROOT]);
         let leaf = g.t[LEAF];
         let (u, v) = self.place.current(a.x, a.y);

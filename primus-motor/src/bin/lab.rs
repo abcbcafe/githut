@@ -80,12 +80,16 @@ fn ecology(ticks: u64, only: Option<usize>) {
         if let Some(k) = only {
             rules.founders = vec![rules.founders.swap_remove(k)];
         }
+        let kinds = rules.founders.len();
         let mut w = World::new(seed, 40, rules);
+        // Which kind of founder a body descends from. Spores that drift in later count as none.
+        w.agents.iter_mut().enumerate().for_each(|(i, a)| a.mark = 1 + (i % kinds) as u32);
         let t0 = Instant::now();
         for t in 1..=ticks {
             w.step();
             if t % (ticks / 6).max(1) == 0 {
-                println!("{}", report(seed, &w, t as f64 / t0.elapsed().as_secs_f64()));
+                let lines: Vec<_> = (1..=kinds as u32).map(|k| w.agents.iter().filter(|a| a.mark == k).count()).collect();
+                println!("{} | of each founder {lines:?}", report(seed, &w, t as f64 / t0.elapsed().as_secs_f64()));
             }
         }
     });
@@ -266,6 +270,8 @@ fn bodies(ticks: u64) {
         ("drop", vec![shoot(1.0, 0.9, 0.0)]),
         ("worm", vec![shoot(1.0, 0.1, 0.0)]),
         ("ring", vec![shoot(1.0, 0.1, 6.0)]),
+        ("spiral", vec![shoot(1.0, 0.06, 11.0)]),
+        ("pinwheel", vec![shoot(3.0, 0.12, 2.2)]),
         ("bell", vec![shoot(2.0, 0.2, 1.9)]),
         ("star", vec![shoot(5.0, 0.16, 0.0)]),
         ("feathered star", vec![shoot(5.0, 0.1, 0.0), Shoot { from: 0.3, angle: 0.9, length: 0.4, ..shoot(2.0, 0.15, 0.0) }]),
@@ -551,7 +557,7 @@ fn shapes(file: &str) {
         for c in &m.cells {
             svg += &format!("<circle cx='{:.2}' cy='{:.2}' r='.3' fill='hsl({hue:.0} 60% 55%)'/>", cx + c.x, cy - c.y);
         }
-        svg += &format!("<circle cx='{:.2}' cy='{cy:.2}' r='.3'/><text x='{:.1}' y='{:.1}' font-size='1.6'>{:.1} {:.2} {:.2}</text>", cx + m.form.nose, cx - 12.0, cy + 12.0, m.form.reach, m.form.slip, m.form.swing);
+        svg += &format!("<circle cx='{:.2}' cy='{cy:.2}' r='.3'/><text x='{:.1}' y='{:.1}' font-size='1.6'>{:.1} {:.2}</text>", cx + m.form.nose, cx - 12.0, cy + 12.0, m.form.reach, m.form.slip);
     }
     std::fs::write(file, svg + "</svg>").expect(file);
     println!("{} bodies in {file}", bodies.len());

@@ -75,9 +75,10 @@ pub extern "C" fn pm_new(seed: u32, founders: u32, from: u32) {
             if from == 2 {
                 g = g.reshaped(&mut world.rng);
             }
-            world.bank.push(g.clone());
             world.spore(g);
         }
+        let kinds: Vec<_> = world.agents.iter().map(|a| a.mind.genome.clone()).collect();
+        world.stock(&kinds);
     }
     APP.with(|a| *a.borrow_mut() = Some(App { world, out: Buffers::default() }));
 }

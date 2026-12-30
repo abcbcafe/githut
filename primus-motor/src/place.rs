@@ -19,6 +19,9 @@ pub const CH: usize = H / 2;
 pub const BINS: usize = 8;
 /// Distances to rock are only known up to here.
 const FAR: f32 = 10.0;
+/// How fast bare vent ground grows over, per tick. At twice this the few vents yielded as much as all
+/// the open water, and after 50,000 ticks they fed half to nine tenths of every world.
+const MAT_GROWTH: f32 = 0.0035;
 const VENTS: usize = 8;
 const TURN: f64 = std::f64::consts::TAU;
 
@@ -456,7 +459,7 @@ impl Place {
             *algae = (a + d - lost).max(0.0);
             // Mats live on what the vents bring up, day and night.
             let m = *mats;
-            let e = 0.007 * bed * (1.0 - m / bed.max(0.05)).max(0.0);
+            let e = MAT_GROWTH * bed * (1.0 - m / bed.max(0.05)).max(0.0);
             let faded = 0.002 * (m - bed).max(0.0);
             *mats = m + e - faded;
             *detritus = *detritus * 0.9994 + lost + faded;

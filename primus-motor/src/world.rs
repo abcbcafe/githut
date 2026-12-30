@@ -271,7 +271,16 @@ impl World {
         for i in 0..founders {
             w.spore(w.rules.founders[i % w.rules.founders.len()].clone());
         }
+        if founders > 0 {
+            w.stock(&w.rules.founders.clone());
+        }
         w
+    }
+
+    /// Fill the store of dormant spores with equal numbers of these. Left to itself it would fill up
+    /// with whoever breeds first, and the slower kinds would have nothing to come back from.
+    pub fn stock(&mut self, genomes: &[Genome]) {
+        self.bank = genomes.iter().cycle().take(BANK).cloned().collect();
     }
 
     pub fn tick(&self) -> u64 {
@@ -899,6 +908,13 @@ mod tests {
         }
         let sleeping = bank.iter().filter(|b| b.digests(MAT) > 0.6).count();
         assert!(bank.len() == BANK && sleeping > 0, "{sleeping} of {} live on mats", bank.len());
+    }
+
+    #[test]
+    fn every_founding_kind_starts_with_the_same_number_of_spores() {
+        let w = World::new(1, 5, Rules::default());
+        let mats = w.bank.iter().filter(|g| g.digests(MAT) > 0.6).count();
+        assert!(w.bank.len() == BANK && mats == BANK / 5, "{mats} of {} live on mats", w.bank.len());
     }
 
     #[test]

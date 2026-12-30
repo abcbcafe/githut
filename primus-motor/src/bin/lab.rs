@@ -145,7 +145,7 @@ fn evolve(ticks: u64, out: &str) {
         // The shadow has a birth, a death and a hatching whenever the world does, but which genome
         // it happens to is a throw of the dice.
         let mut shadow: Vec<Genome> = w.agents.iter().map(|a| a.mind.genome.clone()).collect();
-        let mut bank: Vec<Genome> = Vec::new();
+        let mut bank: Vec<Genome> = w.bank.clone();
         let t0 = Instant::now();
         let mut log = String::new();
         for t in 1..=ticks {
@@ -315,9 +315,9 @@ fn motion(ticks: u64, from: &str) {
             if from == "shapes" {
                 g = g.reshaped(&mut w.rng);
             }
-            w.bank.push(g.clone());
             w.spore(g);
         }
+        w.stock(&w.agents.iter().map(|a| a.mind.genome.clone()).collect::<Vec<_>>());
         // Windows, circling ones, other ones that got nowhere, acts that turn, distance, how many
         // of the windows are of rooted bodies, and how many of those circle.
         let mut sums = [[0.0f64; 7]; 2];
@@ -384,9 +384,9 @@ fn balance(ticks: u64, from: &str) {
         let mut w = World::new(FRESH + 600 + seed, 0, Rules { ceiling: 120, ..Rules::default() });
         for i in 0..60 {
             let g = pool[if from == "first" { i % pool.len() } else { w.rng.below(pool.len()) }].clone();
-            bury(&mut w.bank, &g, &mut Rng::new(i as u64));
             w.spore(g);
         }
+        w.stock(&w.agents.iter().map(|a| a.mind.genome.clone()).collect::<Vec<_>>());
         let mut rows = Vec::new();
         for t in 1..=ticks {
             w.step();

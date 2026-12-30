@@ -25,12 +25,13 @@ To build it yourself on Arch:
 ```sh
 sudo pacman -S --needed rustup && rustup default stable
 ./build.sh                                   # writes dist/index.html
-cargo test --release                         # 27 tests, about ten seconds
+cargo test --release                         # 29 tests, about 15 seconds
 cargo run --release --bin lab -- controls 1500
 ```
 
 The Rust crate has no dependencies. `lab` runs every experiment quoted below: `ecology`, `evolve`,
-`drift`, `garden`, `bodies`, `growth`, `controls`, `rivals`, `compass`, `corridor` and `ceiling`.
+`drift`, `garden`, `bodies`, `growth`, `controls`, `rivals`, `compass`, `corridor`, `ceiling`
+and `motion`. The table on spinning is the exception: it comes from a one-off program.
 `lab shapes target/shapes.svg` draws what the founders and random mutants grow into. `lab ark` packs
 what `lab evolve` left behind into `assets/ark.bin`.
 
@@ -164,29 +165,60 @@ off the vent-dwellers in most worlds, because nobody could cross the empty deep 
 ## Does evolution do any work?
 
 Four worlds ran for 50,000 ticks (56 of their days) from the five kinds of founder
-(`lab evolve 50000`). They mostly held 3 to 8 species of more than three members at a time, at most 14.
+(`lab evolve 50000`). They mostly held 4 to 9 species of more than three members at a time, at most 17.
 
-- **Different ways of life.** In two of the four worlds, species that got over 95% of their energy
-  from mats still lived beside others after 50,000 ticks: next to grazers in one, next to rooted
-  stars that live mostly on light and scavengers that eat almost nothing but detritus in the other.
-  In the remaining two the vent-dwellers died out within 15,000 ticks, and most of what lives there
-  eats algae, some of it with light or detritus on the side.
-- **Different shapes.** The vent-dwellers began as worms. In both worlds where they lasted, they
-  ended as stars with five to eight long arms. The descendants of the rooted star, in the two worlds
-  where they lasted, have three to six. The most common grazers of one world became compact, with
-  several pairs of side branches, like crabs.
+- **Different ways of life.** At the end, one world was home to scavengers that got 58 to 84% of their
+  energy from detritus. Another had grazers that took a third or more of theirs from light. In the
+  other two most species got about half or more of their energy from light, the rest from detritus or
+  algae.
+- **Light became the main food.** It supplied 45 to 59% of the diet in three of the four worlds, and 5%
+  in the fourth. I had raised what light is worth, so that the rooted stars could last without
+  turning (see below). In 16 test worlds of 4,000 ticks it stayed below 20%; in the long run it did
+  not.
+- **The vents emptied.** In two worlds mats fed more than half of all life for a while (67% and 59% at
+  the peak). By the end no species lived mainly on them anywhere.
 - **Better, not just different.** 20 evolved and 20 founding spores, equally ignorant, were put into
   each of 16 worlds that none of their ancestors had seen, breeding true (`lab garden 3000`). After
-  750 ticks there were 95 against 18, after 3,000 ticks 102 against 14.
+  750 ticks there were 68 against 15, after 3,000 ticks 97 against 8.
 - **Selection or drift?** Each world had a shadow population with the same births and deaths, dealt
-  out at random. In all four worlds the living had weaker spines and bites, slower dashes, shorter
-  pauses between broods, smaller gifts to their young but more inherited beliefs, a better gut for
-  algae and less decisive minds than their shadow. That is 8 of 39 traits, where luck alone would
-  give about 5, so most of these need not be selection. None of the measures of shape (arms, orders of
-  branching, reach, width) differed in the same direction everywhere.
-- **What did not evolve.** Flesh was never more than 3% of a world's diet at any checkpoint, although
-  one founder has jaws and a gut for flesh from the start. 14 to 27% of deaths involve a bite, but no
+  out at random. In all four worlds the living had shorter pauses between broods, smaller gifts to
+  their young, a better gut for algae, weaker spines and bites, a narrower range of comfortable
+  warmth, cheaper organs, tighter and less clinging bodies, fewer stripes, less feeding on the move
+  and minds that expect fewer new transitions than their shadow. That is 12 of 39 traits, where luck alone
+  would give about 5. Stripes have no function, so at least that one is luck. None of the measures of
+  shape (arms, orders of branching, reach, width) differed in the same direction everywhere.
+- **What did not evolve.** Flesh was never more than 5% of a world's diet at any checkpoint, although
+  one founder has jaws and a gut for flesh from the start. 15 to 50% of deaths involve a bite, but no
   lineage lives by hunting.
+
+## Why everything used to spin
+
+In an earlier version most species ended up turning in place. A user noticed; none of my measurements
+had looked at movement. Below, a body circles if it made a full turn or more within 60 ticks and ended
+up less than twice its own reach from where it began. No breeding, 16 worlds each:
+
+| share of time spent circling | old rules | present rules |
+|---|---|---|
+| founders | 1.8% | 1.0% |
+| evolved | 13.2% | 1.2% |
+| evolved, random actions | 15.6% | 0.3% |
+| neutral shadow of the evolved | 19.6% | 0.3% |
+| evolved, with the founders' actions | 1.2% | 0.5% |
+
+So it was neither chosen nor useful. Populations without any selection did it just as much, and minds
+had no part in it. Mutation nudged the turn of every action a little, and nothing pushed back. After
+many generations feeding and walking had a built-in curve, often with no mirror image to correct it.
+
+Now a gene for a turn is expressed to either side, and an action without a turn stays exactly straight.
+Turning has become worth something: without the actions that turn on the spot, evolved bodies live
+68 ± 23 ticks less (611 with them), where before the difference was within the noise. Two more changes
+came with it. A hold on the ground now works against turning as well as travelling. That cost the
+rooted stars their fresh fertiliser, so light is worth more and they breed when smaller.
+
+My first explanation was that long arms worked like windmills, bringing in more ground than travelling
+does. Counted over more than about ten ticks they do not, and the change to the physics that followed
+from it is gone. `lab motion` keeps an eye on it now: with breeding, over 3,000 ticks, evolved bodies
+circle in 2 to 3% of all windows and no common species does so a third of the time.
 
 ## Is growth really unlimited?
 
@@ -204,8 +236,8 @@ cells at tick 250 to 214-267 at tick 16,000 and 257-362 at tick 32,000 (`lab gro
 free energy fell from 22-25 nats per tick to 19 and then to 17-19. All four ended with two levels; a
 third came and went.
 
-*Mortal bodies are limited by food.* The largest at any checkpoint of the long runs had 256 cells, and
-the median was between 18 and 39. Beyond that, the limits are your computer's memory and time: a tick
+*Mortal bodies are limited by food.* The largest at any checkpoint of the long runs had 278 cells, and
+the median in a world was between 9 and 60. Beyond that, the limits are your computer's memory and time: a tick
 costs time in proportion to the number of organisms and, less steeply, of cells.
 
 ## Does the theory do any work?
@@ -215,13 +247,13 @@ world by world against the first row (`lab controls 1500`, and `lab controls 150
 
 | | founders: mean lifetime | loss | evolved: mean lifetime | loss |
 |---|---|---|---|---|
-| active inference | 803 ± 24 | | 1050 ± 25 | |
-| no curiosity | 688 ± 27 | 115 ± 30 | 1052 ± 22 | -2 ± 29 |
-| no growth | 478 ± 20 | 325 ± 25 | 792 ± 29 | 258 ± 34 |
-| random actions | 383 ± 17 | 420 ± 24 | 874 ± 27 | 176 ± 22 |
+| active inference | 803 ± 24 | | 1063 ± 25 | |
+| no curiosity | 688 ± 27 | 115 ± 30 | 1064 ± 24 | -1 ± 25 |
+| no growth | 478 ± 20 | 325 ± 25 | 923 ± 28 | 140 ± 25 |
+| random actions | 383 ± 17 | 420 ± 24 | 771 ± 29 | 292 ± 23 |
 
-With breeding and competition in one world, 12 against 12, random actors were down to 0.1 per world by
-tick 1,250 and extinct by 1,875. At tick 2,500 inferring agents averaged 42 (`lab rivals 2500`).
+With breeding and competition in one world, 12 against 12, random actors were down to 0.2 per world by
+tick 1,250 and 0.1 at tick 2,500, when inferring agents averaged 38 (`lab rivals 2500`).
 
 What to hold against these numbers:
 
@@ -229,8 +261,8 @@ What to hold against these numbers:
   first cells and nothing measurable to evolved spores. In a bare corridor with 150 steps of energy
   it helps when food is near (158 of 160 survive against 130 without) and hurts when it is far (4
   against 11): it also pays for learning things that do not feed you (`lab corridor`).
-- **Evolution replaces some of the thinking.** Random actions cost evolved spores much less than they
-  cost the first cells. Many evolved bodies feed in passing and live partly on light, so they get by
+- **Evolution replaces some of the thinking.** Random actions cost evolved spores 27% of their lives,
+  and the first cells 52%. Many evolved bodies feed in passing and live partly on light, so they get by
   while doing the wrong thing.
 - **Founders are poor navigators.** Hungry and on bare ground, they do not steer towards the smell of
   food better than chance would. A ten-line scripted forager with the same senses survives in 184 of

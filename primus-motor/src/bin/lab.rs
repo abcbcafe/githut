@@ -11,6 +11,7 @@
 //! - `controls`, `rivals`, `compass`, `corridor`: what each part of the theory is worth
 //!   (`controls 1500 evolved` asks it of the ark's genomes instead of the founders)
 //! - `bodies`: the same creatures with different shapes
+//! - `balance`: whether several ways of life last (`balance 12000 first`, or files of genomes)
 //! - `motion`: how they get about, and how many go in circles (`motion 3000 evolved`, or `first`)
 //! - `shapes <file.svg>`: what the founders, the ark and random mutants grow into
 
@@ -44,9 +45,10 @@ fn main() {
         "corridor" => corridors(),
         "ceiling" => ceiling(),
         "bodies" => bodies(ticks(1500)),
+        "balance" => balance(ticks(12_000), std::env::args().nth(3).as_deref().unwrap_or("")),
         "motion" => motion(ticks(3000), std::env::args().nth(3).as_deref().unwrap_or("shapes")),
         "shapes" => shapes(args.get(2).map_or("target/shapes.svg", |s| s.as_str())),
-        _ => eprintln!("unknown experiment {what:?}: use ecology, evolve, drift, garden, ark, growth, ceiling, controls, rivals, compass, corridor, bodies, motion or shapes"),
+        _ => eprintln!("unknown experiment {what:?}: use ecology, evolve, drift, garden, ark, growth, ceiling, controls, rivals, compass, corridor, bodies, motion, balance or shapes"),
     }
 }
 
@@ -154,12 +156,7 @@ fn evolve(ticks: u64, out: &str) {
             let hatched = w.agents.len() + deaths as usize - count - births as usize;
             for _ in 0..births {
                 let g = shadow[rng.below(shadow.len())].bud(None, 1.0, &mut rng).genome;
-                if bank.len() < BANK {
-                    bank.push(g.clone());
-                } else if rng.f() < BURIAL {
-                    let k = rng.below(BANK);
-                    bank[k] = g.clone();
-                }
+                bury(&mut bank, &g, &mut rng);
                 shadow.push(g);
             }
             for _ in 0..hatched {
@@ -368,6 +365,49 @@ fn motion(ticks: u64, from: &str) {
     }
     let common: Vec<f64> = runs.iter().flat_map(|r| r.1.values()).filter(|k| k[0] >= 20.0).map(|k| k[1] / k[0]).collect();
     println!("species seen in 20 windows or more, second half: {}, circling a third of the time or more: {}", common.len(), common.iter().filter(|&&x| x > 0.33).count());
+}
+
+/// Do several ways of life last? Eight worlds start with everything evolution has come up with so
+/// far, so that slow takeovers show early. A way of life is present if at least four bodies got more
+/// than 40% of their energy from one source. The first third is not counted. The rules were tuned on
+/// worlds 500 to 507 of the fresh ones, so this looks at others.
+fn balance(ticks: u64, from: &str) {
+    const SOURCES: [&str; 5] = ["algae", "detritus", "mats", "flesh", "light"];
+    // Any number of files of genomes, separated by commas; `first` is the first cells.
+    let pool: Vec<Genome> = match from {
+        "first" => Genome::founders(),
+        "" => unpack(include_bytes!("../../assets/ark.bin")),
+        files => files.split(',').flat_map(|f| unpack(&std::fs::read(f).expect("a file of genomes"))).collect(),
+    };
+    let looks = 24;
+    let runs = parallel((0..8u64).collect(), |seed| {
+        let mut w = World::new(FRESH + 600 + seed, 0, Rules { ceiling: 120, ..Rules::default() });
+        for i in 0..60 {
+            let g = pool[if from == "first" { i % pool.len() } else { w.rng.below(pool.len()) }].clone();
+            bury(&mut w.bank, &g, &mut Rng::new(i as u64));
+            w.spore(g);
+        }
+        let mut rows = Vec::new();
+        for t in 1..=ticks {
+            w.step();
+            if t % (ticks / looks) == 0 {
+                let whole = |a: &Agent| a.meals.iter().sum::<f64>().max(1e-9);
+                let all: f64 = w.agents.iter().map(whole).sum();
+                let share: [f64; 5] = std::array::from_fn(|k| w.agents.iter().map(|a| a.meals[k]).sum::<f64>() / all.max(1e-9));
+                let live: [f64; 5] = std::array::from_fn(|k| (w.agents.iter().filter(|a| a.meals[k] > 0.4 * whole(a)).count() >= 4) as u8 as f64);
+                rows.push((share, live, w.agents.len() as f64, w.species.iter().filter(|s| s.count > 3).count() as f64));
+            }
+        }
+        rows
+    });
+    println!("{} genomes, 8 worlds, {ticks} ticks, ceiling 120", pool.len());
+    for (k, name) in SOURCES.iter().enumerate() {
+        let late = |f: &dyn Fn(&([f64; 5], [f64; 5], f64, f64)) -> f64| mean(runs.iter().flat_map(|r| r[looks as usize / 3..].iter().map(f)));
+        let line: String = runs.iter().map(|r| format!("{:4.0}", 100.0 * r[r.len() - 1].0[k])).collect();
+        println!("{name:9} {:4.1}% of the diet, a way of life {:4.1}% of the time | % of the diet at the end, by world {line}", 100.0 * late(&|r| r.0[k]), 100.0 * late(&|r| r.1[k]));
+    }
+    let late = |f: &dyn Fn(&([f64; 5], [f64; 5], f64, f64)) -> f64| mean(runs.iter().flat_map(|r| r[looks as usize / 3..].iter().map(f)));
+    println!("ways of life at a time {:.2}, bodies {:.0}, species {:.1}", late(&|r| r.1.iter().sum()), late(&|r| r.2), late(&|r| r.3));
 }
 
 /// Everything about a genome that can be averaged over a population.

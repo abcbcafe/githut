@@ -302,14 +302,14 @@ impl Genome {
         g
     }
 
-    /// A loose crescent with trailing threads that eats what the dead leave behind, and algae too,
-    /// neither very well. Some of its young stay attached.
+    /// A loose crescent with trailing threads that eats what the dead leave behind, and hardly
+    /// anything else. Some of its young stay attached.
     pub fn drifter_founder() -> Self {
         let mut g = Genome::founder();
         for s in g.senses.iter_mut().filter(|s| s.tune == ALGAE) {
             s.tune = DETRITUS;
         }
-        g.enzymes = vec![Enzyme { id: 2, at: 0.24, breadth: 0.12, share: 1.0 }];
+        g.enzymes = vec![Enzyme { id: 2, at: 0.19, breadth: 0.08, share: 1.0 }];
         g.shoots = vec![
             Shoot { id: 3, fold: 2.0, from: 0.5, angle: 0.0, length: 1.0, girth: 0.25, curl: 1.9 },
             Shoot { id: 4, fold: 1.0, from: 0.9, angle: 0.3, length: 1.2, girth: 0.05, curl: -0.4 },

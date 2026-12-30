@@ -25,13 +25,13 @@ To build it yourself on Arch:
 ```sh
 sudo pacman -S --needed rustup && rustup default stable
 ./build.sh                                   # writes dist/index.html
-cargo test --release                         # 29 tests, about 15 seconds
+cargo test --release                         # 31 tests, about 15 seconds
 cargo run --release --bin lab -- controls 1500
 ```
 
 The Rust crate has no dependencies. `lab` runs every experiment quoted below: `ecology`, `evolve`,
-`drift`, `garden`, `bodies`, `growth`, `controls`, `rivals`, `compass`, `corridor`, `ceiling`
-and `motion`. The table on spinning is the exception: it comes from a one-off program.
+`drift`, `garden`, `bodies`, `growth`, `controls`, `rivals`, `compass`, `corridor`, `ceiling`,
+`motion` and `balance`. The table on spinning is the exception: it comes from a one-off program.
 `lab shapes target/shapes.svg` draws what the founders and random mutants grow into. `lab ark` packs
 what `lab evolve` left behind into `assets/ark.bin`.
 
@@ -281,7 +281,7 @@ What to hold against these numbers:
 - A "species" is a cluster: a genome belongs to the first type specimen within a fixed distance.
   Mixing of genes stops at the same distance.
 - Births stop at 240 organisms, and in the page at as many as the machine can carry (80 at least).
-  Dormant spores hatch when fewer than 20 are left, and one drifts in every 300 ticks.
+  Dormant spores hatch when fewer than 20 are left, and one hatches every 150 ticks in any case.
 - Bodies are stiff as far as the world is concerned. The swimming waves and the beating bells are
   only drawn.
 - Rock pushes back at the cells, not at bare limbs, and pushes from two sides cancel. So the arms of a

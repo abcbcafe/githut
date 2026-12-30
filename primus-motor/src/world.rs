@@ -16,11 +16,14 @@ const CELL_YIELD: f64 = 0.1;
 const BURN: f64 = 0.006;
 const MOUTHFUL: f64 = 0.1;
 const BITE: f64 = 0.2;
-const LEAF_GAIN: f64 = 0.075;
+const LEAF_GAIN: f64 = 0.095;
 /// Leaves need what the dead leave behind: detritus used per unit of energy made, and the density
 /// at which they work at half speed.
-const FERTILISER: f64 = 0.3;
+const FERTILISER: f64 = 0.5;
 const HALF: f64 = 0.08;
+/// How much of a meal that the gut cannot use ends up as detritus. The rest is lost as heat. When all
+/// of it came back, scavengers could eat the same meal over and over, and a bad gut cost nothing.
+const EGESTED: f64 = 0.75;
 /// Storage a body has before it has any cells to speak of.
 const YOLK: f64 = 12.0;
 /// How far a drifting body goes per unit of current.
@@ -35,7 +38,7 @@ pub const SPECIES: f64 = 0.75;
 /// how often one drifts in and hatches somewhere even in good times.
 pub const BANK: usize = 96;
 pub const BURIAL: f64 = 0.1;
-const HATCHING: u64 = 300;
+const HATCHING: u64 = 150;
 
 /// Knobs that belong to the experimenter, not to the agents.
 #[derive(Clone)]
@@ -548,7 +551,7 @@ impl World {
         }
     }
 
-    /// Eat what is underneath, preferring what the gut can use. What it cannot use passes through.
+    /// Eat what is underneath, preferring what the gut can use. Part of the rest passes through.
     fn graze(&mut self, i: usize, effort: f64) {
         let a = &mut self.agents[i];
         let diet = a.organs.diet;
@@ -574,7 +577,7 @@ impl World {
             a.gain(diet[k] * got, k);
             waste += (1.0 - diet[k]) * got;
         }
-        self.place.litter(1, &a.ground, waste / a.ground.len() as f64);
+        self.place.litter(1, &a.ground, EGESTED * waste / a.ground.len() as f64);
     }
 
     /// Take a piece out of the body in front of the mouth, whoever it is.
@@ -785,12 +788,7 @@ impl World {
             }
             let (parent, mother, generation, dice, mark) = (a.id, a.species, a.generation + 1, a.dice, a.mark);
             let species = self.classify(&mind.genome, mother);
-            if self.bank.len() < BANK {
-                self.bank.push(mind.genome.clone());
-            } else if self.rng.f() < BURIAL {
-                let k = self.rng.below(BANK);
-                self.bank[k] = mind.genome.clone();
-            }
+            bury(&mut self.bank, &mind.genome, &mut self.rng);
             let mut child = self.hatch(mind, at.0, at.1, energy);
             (child.parent, child.species, child.generation, child.dice, child.mark) = (parent, species, generation, dice, mark);
             (child.heading, child.ph) = (away, away);
@@ -801,6 +799,18 @@ impl World {
             self.tally.births += 1;
         }
         self.agents[i].rest_until = self.place.tick + pause as u64;
+    }
+}
+
+/// Now and then a newborn stays behind as a dormant spore, in the place of the one most like it. So
+/// a way of life that has died out can come back later: what crowds a spore out is its own kind.
+pub fn bury(bank: &mut Vec<Genome>, g: &Genome, rng: &mut Rng) {
+    if bank.len() < BANK {
+        bank.push(g.clone());
+    } else if rng.f() < BURIAL {
+        let likeness: Vec<f64> = bank.iter().map(|b| b.distance(g)).collect();
+        let k = (0..bank.len()).min_by(|&i, &j| likeness[i].total_cmp(&likeness[j])).unwrap();
+        bank[k] = g.clone();
     }
 }
 
@@ -876,6 +886,43 @@ mod tests {
             assert!(w.species.iter().any(|s| s.id == a.species));
         }
         assert_eq!(w.species.iter().map(|s| s.count).sum::<usize>(), w.agents.len());
+    }
+
+    #[test]
+    fn a_way_of_life_that_died_out_sleeps_on() {
+        let mut rng = Rng::new(4);
+        let mut bank = vec![Genome::vent_founder(); 3];
+        let mut g = Genome::founder();
+        for _ in 0..20_000 {
+            g = if rng.f() < 0.02 { Genome::founder() } else { g.bud(None, 1.0, &mut rng).genome };
+            bury(&mut bank, &g, &mut rng);
+        }
+        let sleeping = bank.iter().filter(|b| b.digests(MAT) > 0.6).count();
+        assert!(bank.len() == BANK && sleeping > 0, "{sleeping} of {} live on mats", bank.len());
+    }
+
+    #[test]
+    fn a_meal_cannot_be_eaten_over_and_over() {
+        // A gut that is not quite made for detritus gets nothing else.
+        let mut g = Genome::founder();
+        g.enzymes[0] = Enzyme { id: 9, at: DETRITUS + 0.08, breadth: 0.12, share: 1.0 };
+        let mut w = World::new(1, 0, Rules::default());
+        w.place.food.iter_mut().for_each(|f| f.fill(0.0));
+        let mut a = w.hatch(Mind::cast(g, 20), 85.0, 96.5, 0.0);
+        a.settle_on(&w.place);
+        w.cover(&mut a);
+        let useful = a.organs.diet[1];
+        a.ground.iter().for_each(|&k| w.place.food[1][k as usize] = 0.02);
+        let there = |w: &World| w.place.food[1].iter().map(|&f| f as f64).sum::<f64>();
+        w.agents.push(a);
+        let served = there(&w);
+        for _ in 0..200 {
+            w.graze(0, 1.0);
+        }
+        let (got, left) = (w.agents[0].energy, there(&w));
+        assert!((0.05..0.95).contains(&useful) && left < 0.01 * served, "gut {useful}, left {left} of {served}");
+        // Eaten down to nothing, it has fed less than was served, and more than one pass would give.
+        assert!(got < useful / (1.0 - EGESTED * (1.0 - useful)) * served * 1.01 && got > useful * served, "{got} of {served} with a gut of {useful}");
     }
 
     #[test]

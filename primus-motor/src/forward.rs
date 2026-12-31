@@ -15,13 +15,15 @@ pub struct Forward {
     d: usize,
     /// Weights, one row of `d + 1` per output.
     m: Vec<f64>,
-    /// The same weights by column, in the layout that predicts fastest.
+    /// The same weights in the order they are read: four outputs, input by input, then the next four.
     fast: Vec<f32>,
     /// Posterior covariance of the weights, up to the noise scale.
     p: Vec<f64>,
     /// Residual variance per output.
     pub var: Vec<f64>,
     pub n: f64,
+    /// When this act was last used.
+    pub seen: u32,
 }
 
 /// Four-lane length of a sensation with its constant input.
@@ -41,16 +43,16 @@ impl Forward {
         let mut m: Vec<f64> = (0..x * x).map(unit).collect();
         m[x * x - 1] = 0.0;
         let var = (0..x).map(|i| if i < d { 0.08 } else { 1e-4 }).collect();
-        let mut f = Forward { d, m, fast: vec![0.0; x * padded(d)], p: (0..x * x).map(unit).collect(), var, n: 0.0 };
+        let mut f = Forward { d, m, fast: vec![0.0; x * padded(d)], p: (0..x * x).map(unit).collect(), var, n: 0.0, seen: 0 };
         f.transpose();
         f
     }
 
     fn transpose(&mut self) {
-        let (x, k) = (self.d + 1, padded(self.d));
+        let x = self.d + 1;
         for i in 0..x {
             for j in 0..x {
-                self.fast[j * k + i] = self.m[i * x + j] as f32;
+                self.fast[(i / 4 * x + j) * 4 + i % 4] = self.m[i * x + j] as f32;
             }
         }
     }
@@ -76,6 +78,7 @@ impl Forward {
             f.p[i * x + i] = f.p[i * x + i].max(0.02);
         }
         f.n = self.n.min(200.0);
+        f.seen = self.seen;
         f.transpose();
         f
     }
@@ -90,15 +93,17 @@ impl Forward {
     /// The next sensation and energy flux. `next` may hold anything; it is overwritten, with zeros
     /// after the last sense so that it can be scanned four at a time.
     pub fn predict(&self, o: &[f32], next: &mut Vec<f32>) -> f64 {
-        let k = padded(self.d);
+        // Four outputs at a time, down all inputs, so that they can stay in one register.
         next.clear();
-        next.extend_from_slice(&self.fast[self.d * k..]);
-        for (x, column) in o[..self.d].iter().zip(self.fast.chunks_exact(k)) {
-            for (y, m) in next.chunks_exact_mut(4).zip(column.chunks_exact(4)) {
+        for block in self.fast.chunks_exact(4 * (self.d + 1)) {
+            let (weights, constant) = block.split_at(4 * self.d);
+            let mut y: [f32; 4] = constant.try_into().unwrap();
+            for (x, m) in o.iter().zip(weights.chunks_exact(4)) {
                 for i in 0..4 {
                     y[i] += x * m[i];
                 }
             }
+            next.extend_from_slice(&y);
         }
         std::mem::take(&mut next[self.d]) as f64
     }
@@ -106,6 +111,20 @@ impl Forward {
     pub fn flux(&self, o: &[f32]) -> f64 {
         let row = &self.m[self.d * (self.d + 1)..];
         row[self.d] + row.iter().zip(o).map(|(m, &o)| m * o as f64).sum::<f64>()
+    }
+
+    /// How uncertain the predicted flux is, as a variance in units of its noise, when `keep` of what was
+    /// known at the last use still holds. One more look is worth 1/2 ln(1 + this) nats.
+    pub fn doubt(&self, o: &[f32], keep: f64) -> f64 {
+        let x: Vec<f64> = o[..self.d].iter().map(|&v| v as f64).chain([1.0]).collect();
+        let known: f64 = self.p.chunks_exact(x.len()).zip(&x).map(|(row, a)| a * dot(row, &x)).sum();
+        keep * known + (1.0 - keep) * dot(&x, &x)
+    }
+
+    /// Lose certainty, though not the beliefs themselves: move toward the uncertainty of the start.
+    pub fn wear(&mut self, keep: f64) {
+        self.p.iter_mut().for_each(|p| *p *= keep);
+        self.p.iter_mut().step_by(self.d + 2).for_each(|p| *p += 1.0 - keep);
     }
 
     /// Exact conjugate update (recursive least squares).

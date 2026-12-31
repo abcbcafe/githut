@@ -11,13 +11,16 @@ const A = {id: 0, x: 1, y: 2, h: 3, px: 4, py: 5, ph: 6, r: 7, hue: 8, energy: 9
   leaf: 23, shell: 24, spine: 25, bite: 26, mouth: 27, go: 28, organ: 29, organs: 30, young: 31,
   reach: 32, width: 33, root: 34, loose: 35, bands: 36, dye: 37, tie: 38, slot: 39, arms: 40, limb: 41, limbs: 42};
 /* Senses by number, as in src/genome.rs. */
-const TASTE = 0, SCENT = 1, WHIFF = 2, BODY = 3, BULK = 4, LIGHT = 5, GUT = 6, WARM = 7, FLOW = 8, WALL = 9, PAIN = 10, CLOCK = 11;
+const TASTE = 0, SCENT = 1, WHIFF = 2, BODY = 3, BULK = 4, LIGHT = 5, GUT = 6, WARM = 7, FLOW = 8, WALL = 9, PAIN = 10, CLOCK = 11, COAT = 12;
+/* Kinds of ground, and where among the world statistics the grips that open their food begin. */
+const COATS = 6, LOCKS = 14, KIND_OF_GROUND = 'ABCDEF';
 /* Single-number genes: name, size of ten mutations, and how they vary (1 by a factor, 0 by an amount). */
 const TRAITS = [['colour', .15, 0], ['leaf', .4, 0], ['shell', .4, 0], ['spines', .4, 0], ['jaw', .4, 0], ['preferred warmth', .3, 0], ['hardiness', .8, 1],
   ['cells before breeding', .8, 1], ['young at a time', 1, 1], ['energy per child', .6, 1], ['beliefs passed on', 1, 1], ['ticks between broods', 1, 1],
   ['gene mixing', .5, 0], ['mutation rate', 1, 1], ['openness to new sequels', 1, 1], ['readiness to grow', 1.5, 1], ['expected energy', .2, 1],
   ['tolerance of hunger', .6, 1], ['impatience', .8, 1], ['decisiveness', .8, 1],
-  ['hold on the ground', .4, 0], ['how far young are thrown', 1, 1], ['young that stay attached', .4, 0], ['space between cells', .25, 1], ['stripes', 2, 0], ['stripe colour', .3, 0]];
+  ['hold on the ground', .4, 0], ['how far young are thrown', 1, 1], ['young that stay attached', .4, 0], ['space between cells', .25, 1], ['stripes', 2, 0], ['stripe colour', .3, 0],
+  ['ticks until it doubts what it knows', 1.2, 1], ['wonder about places', .4, 0]];
 const FOOD = [['algae', .36], ['detritus', .17], ['mats', .57]], MEALS = ['algae', 'detritus', 'mats', 'flesh', 'light'];
 const $ = id => document.getElementById(id);
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
@@ -38,8 +41,9 @@ function snapshot() {
   view.organs = buffer(8).slice();
   view.limbs = buffer(9).slice();
   view.species = buffer(6).slice();
-  view.ground = new Uint8Array(sim.memory.buffer, sim.pm_ground(), W * H * 4);
-  view.water = new Uint8Array(sim.memory.buffer, sim.pm_water(), W * H * 4);
+  view.ground = new Uint8Array(sim.memory.buffer, sim.pm_ground(), W * H * 4).slice();
+  view.water = new Uint8Array(sim.memory.buffer, sim.pm_water(), W * H * 4).slice();
+  view.coat = new Uint8Array(sim.memory.buffer, sim.pm_coat(), W * H).slice();
   view.n = view.agents.length / AGENT;
   view.at = new Map();
   for (let i = 0; i < view.n; i++) view.at.set(view.agents[i * AGENT], i * AGENT);
@@ -86,7 +90,7 @@ const SUN = `float sun(float x){ return .5-.5*cos(6.28318*(day+x/${W}.)); }`;
 const FIELD_FRAG = `#version 300 es
 precision highp float;
 uniform vec2 cam, half_; uniform float scale, day, dark;
-uniform vec3 slide, alga, rot, mat_, rock, deep, warm; uniform sampler2D ground, water;
+uniform vec3 slide, alga, rot, mat_, rock, deep, warm; uniform sampler2D ground, water, coat; uniform vec2 grain[6];
 out vec4 o;
 ${SUN}
 vec3 hash(vec2 p){ vec3 q=fract(vec3(p.xyx)*vec3(.1031,.1030,.0973)); q+=dot(q,q.yxz+33.33); return fract((q.xxy+q.yzz)*q.zyx); }
@@ -104,22 +108,24 @@ void main(){
   const float g=.5;
   vec2 cell=floor(w/g);
   float a1=0., a2=0., a3=0., core=0.;
+  /* Everything that grows on one kind of ground runs along one grain: the grip that opens it. */
   for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++){
     vec2 k=cell+vec2(x,y);
     vec3 h=hash(mod(k,size/g));
     vec2 p=(k+.5+(h.xy-.5)*.7)*g;
     vec4 have=texture(ground,p/size);
+    vec2 v=grain[int(texture(coat,p/size).r*255.+.5)%6], b=vec2(dot(w-p,v),v.x*(w-p).y-v.y*(w-p).x);
     float r=g*.62*sqrt(max(0.,have.r-.18*h.z))*mix(.55,1.,h.z);
-    float d=length(w-p), a=clamp((r-d)*scale+.5,0.,1.)*step(.02,r);
+    float d=length(b*vec2(.62,1.5)), a=clamp((r-d)*scale+.5,0.,1.)*step(.02,r);
     a1=max(a1,a*mix(.45,.95,h.z));
     core=max(core,a*smoothstep(.75,.35,d/max(r,.001))*step(6.,r*scale));
-    /* Detritus: slivers lying every which way. */
-    vec2 e=w-p-(h.yz-.5)*.3; float t=h.x*6.28; e=vec2(e.x*cos(t)+e.y*sin(t),e.y*cos(t)-e.x*sin(t));
+    /* Detritus: slivers lying roughly along the grain. */
+    vec2 e=b-(h.yz-.5)*.3; float t=(h.x-.5)*.9; e=vec2(e.x*cos(t)+e.y*sin(t),e.y*cos(t)-e.x*sin(t));
     float z=g*.6*sqrt(max(0.,have.g-.05-.25*h.y));
     a2=max(a2,clamp((z-length(e*vec2(.75,2.4)))*scale+.5,0.,1.)*step(.02,z)*.8);
-    /* Mats: filaments, all combed the same way. */
-    vec2 f=w-p; float m=sqrt(max(0.,have.b-.1*h.x));
-    a3=max(a3,clamp((.085*m-abs(f.y+.12*sin(w.x*2.+h.z*6.)))*scale+.5,0.,1.)*clamp((.75*m*g*1.6-abs(f.x))*scale+.5,0.,1.)*step(.1,m));
+    /* Mats: filaments combed along it. */
+    vec2 f=b; float m=sqrt(max(0.,have.b-.1*h.x));
+    a3=max(a3,clamp((.085*m-abs(f.y+.12*sin(f.x*3.+h.z*6.)))*scale+.5,0.,1.)*clamp((.75*m*g*1.6-abs(f.x))*scale+.5,0.,1.)*step(.1,m));
   }
   vec3 leaf=night?alga*.86:alga;
   c=mix(c,leaf,a1*.6);
@@ -232,9 +238,12 @@ in vec2 corner; void main(){ gl_Position=vec4(corner,0,1); }`, FIELD_FRAG);
     for (const [k, v] of [[gl.TEXTURE_WRAP_S, gl.REPEAT], [gl.TEXTURE_WRAP_T, gl.REPEAT], [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, W, H, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
   }
-  painted = -1;
+  gl.activeTexture(gl.TEXTURE2);
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+  for (const [k, v] of [[gl.TEXTURE_WRAP_S, gl.REPEAT], [gl.TEXTURE_WRAP_T, gl.REPEAT], [gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+  painted = -1; laid = -1;
 }
-let painted = -1;
+let painted = -1, laid = -1, worlds = 0, grain = [];
 let inst = new Float32Array(8 * 4096), count = 0;
 function put(x, y, r, kind, hue, p, v, plain) {
   if ((count + 1) * 8 > inst.length) { const b = new Float32Array(inst.length * 2); b.set(inst); inst = b; }
@@ -376,10 +385,15 @@ function draw(t, clock, ticks) {
   if (painted !== tick()) {
     painted = tick();
     for (const [unit, data] of [[1, view.water], [0, view.ground]]) { gl.activeTexture(gl.TEXTURE0 + unit); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, data); }
+    /* Another world, or a lost context: the kinds of ground have to be laid out again. */
+    if (laid !== worlds) { laid = worlds; gl.activeTexture(gl.TEXTURE2); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, W, H, 0, gl.RED, gl.UNSIGNED_BYTE, view.coat); }
   }
+  /* The grain turns the short way when a lock changes. Half a turn is no turn. */
+  for (let k = 0; k < COATS; k++) { const to = view.stats[LOCKS + k]; grain[k] = calm.matches || grain[k] === undefined ? to : grain[k] + near(to - grain[k], 1) * .06; }
   gl.disable(gl.BLEND);
   g(field);
-  gl.uniform1i(field.u.ground, 0); gl.uniform1i(field.u.water, 1);
+  gl.uniform1i(field.u.ground, 0); gl.uniform1i(field.u.water, 1); gl.uniform1i(field.u.coat, 2);
+  gl.uniform2fv(field.u['grain[0]'], grain.flatMap(v => [Math.cos(Math.PI * v), Math.sin(Math.PI * v)]));
   for (const [u, k] of [['slide', 'slide'], ['alga', 'alga'], ['rot', 'rot'], ['mat_', 'mat'], ['rock', 'rock'], ['deep', 'deep'], ['warm', 'warm']]) gl.uniform3fv(field.u[u], tone[k].map(v => v / 255));
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   count = 0;
@@ -459,7 +473,7 @@ function reading(f) {
     for (const [v, w] of list) { x += v * Math.cos(w); y += v * Math.sin(w); cx += Math.cos(w) ** 2; cy += Math.sin(w) ** 2; }
     return [x / Math.max(1, cx), y / Math.max(1, cy)];
   };
-  const bodies_ = [];
+  const bodies_ = [], coats = [];
   mind.genes.senses.forEach((g, d) => {
     const v = f[d], w = g.angle;
     if (g.kind === TASTE) out.taste.push([clamp(v, 0, 1), g.tune]);
@@ -471,7 +485,12 @@ function reading(f) {
     else if (g.kind === WARM) out.warm ??= v;
     else if (g.kind === WALL) out.wall = Math.max(out.wall ?? 0, v);
     else if (g.kind === PAIN) out.pain = Math.max(out.pain, v);
+    else if (g.kind === COAT) coats.push([v, g.tune]);
   });
+  if (coats.length > 1) {
+    const off = [...KIND_OF_GROUND].map((_, k) => coats.reduce((sum, [v, tune]) => sum + (v - Math.cos(2 * Math.PI * (k / COATS - tune))) ** 2, 0) / coats.length), k = off.indexOf(Math.min(...off));
+    if (off[k] < .08) out.ground = KIND_OF_GROUND[k];
+  }
   for (const s of out.smell) [s.x, s.y] = heading(s.list);
   if (bodies_.length) out.other = heading(bodies_);
   return out;
@@ -509,6 +528,7 @@ function describe(i) {
   for (const s of e.smell) if (Math.hypot(s.x, s.y) > .25) some.push(`the smell of ${substance(s.tune)} ${bearing(s.x, s.y)}`);
   if (e.other && Math.hypot(...e.other) > .2) some.push(`a ${e.size > .05 ? 'bigger' : e.size < -.05 ? 'smaller' : 'similar'} body ${bearing(...e.other)}`);
   if (e.wall > .3) some.push('rock close by');
+  if (e.ground) some.push(`ground ${e.ground}`);
   if (e.light !== null) some.push(e.light > .5 ? 'bright light' : e.light < .12 ? 'darkness' : 'dim light');
   if (e.warm > .6) some.push('hot water');
   if (e.pain > .3) some.push('being bitten');
@@ -522,7 +542,7 @@ function readGenome(v) {
   const [ns, na, ne, nb] = v, T = TRAITS.length, id = new Uint32Array(v.buffer, v.byteOffset, v.length), g = {traits: [...v.subarray(4, 4 + T)], senses: [], acts: [], enzymes: [], shoots: []};
   let i = 4 + T;
   for (let k = 0; k < ns; k++, i += 7) g.senses.push({id: id[i], kind: v[i + 1], tune: v[i + 2], focus: v[i + 3], angle: v[i + 4], reach: v[i + 5], acuity: v[i + 6]});
-  for (let k = 0; k < na; k++, i += 5) g.acts.push({id: id[i], go: v[i + 1], turn: v[i + 2], feed: v[i + 3], bite: v[i + 4]});
+  for (let k = 0; k < na; k++, i += 6) g.acts.push({id: id[i], go: v[i + 1], turn: v[i + 2], feed: v[i + 3], bite: v[i + 4], grip: v[i + 5]});
   for (let k = 0; k < ne; k++, i += 4) g.enzymes.push({id: id[i], at: v[i + 1], breadth: v[i + 2], share: v[i + 3]});
   for (let k = 0; k < nb; k++, i += 7) g.shoots.push({id: id[i], fold: Math.round(v[i + 1]), from: v[i + 2], angle: v[i + 3], length: v[i + 4], girth: v[i + 5], curl: v[i + 6]});
   const [a, b] = g.shoots;
@@ -543,8 +563,10 @@ function plan(fold, girth, curl, orders, second, root) {
 const whither = w => { const d = Math.abs(near(w, 2 * Math.PI)); return d < .6 ? 'ahead' : d > 2.5 ? 'behind' : near(w, 2 * Math.PI) > 0 ? 'left' : 'right'; };
 function senseName(g) {
   const of = g.focus > .4 ? 'any food' : substance(g.tune), any = g.focus > .4 ? 'bodies' : `${substance(g.tune)}-coloured bodies`, w = whither(g.angle);
-  return [`taste of ${of}`, `smell of ${of} ${w}`, `strength of ${of} smell`, `${any} ${w}`, `size of ${any}`, g.reach > .5 ? `light ${w}` : 'light', 'gut', g.reach > .5 ? `warmth ${w}` : 'warmth', `current ${w}`, `rock ${w}`, 'pain', 'clock'][g.kind];
+  return [`taste of ${of}`, `smell of ${of} ${w}`, `strength of ${of} smell`, `${any} ${w}`, `size of ${any}`, g.reach > .5 ? `light ${w}` : 'light', 'gut', g.reach > .5 ? `warmth ${w}` : 'warmth', `current ${w}`, `rock ${w}`, 'pain', 'clock', 'kind of ground'][g.kind];
 }
+/* A grip or a grain, drawn as the direction it runs in. */
+const hold = v => ` <svg class="hold" viewBox="0 0 16 16" role="img" aria-label="${Math.round(180 * v) % 180} degrees"><path d="M2 8h12" transform="rotate(${-180 * v} 8 8)"/></svg>`;
 function actName(g) {
   const move = Math.abs(g.turn) > .28 ? (g.turn > 0 ? 'left' : 'right') : g.go > 2.3 ? 'dash' : g.go > .35 ? 'forward' : g.go < -.35 ? 'back' : '';
   const words = [move, g.feed > .3 && 'feed', g.bite > .3 && 'bite'].filter(Boolean);
@@ -690,7 +712,7 @@ const origin = g => founders.reduce((b, f) => strange(g, f) < strange(g, b) ? f 
 const figure = v => typeof v === 'string' ? v : v >= 20 ? whole(v) : v >= 1 ? v.toFixed(1) : v.toFixed(2);
 function genes() {
   const g = mind.genes, founder = origin(g), own = list => new Set(list.map(x => x.id)), old = own(founder.senses);
-  $('acts').innerHTML = g.names.map(n => `<div class="act"><b>${n}</b><u><i></i></u><span></span></div>`).join('');
+  $('acts').innerHTML = g.names.map((n, i) => `<div class="act"><b>${n}${g.acts[i].feed > .3 ? hold(g.acts[i].grip) : ''}</b><u><i></i></u><span></span></div>`).join('');
   const fresh = g.senses.filter(x => !old.has(x.id));
   $('sensed').textContent = `${g.senses.length}${fresh.length ? `, ${fresh.length} new` : ''}`;
   const tally = new Map();
@@ -732,7 +754,9 @@ function panel(force) {
   const tied = a[o + A.tie] ? '. Still attached to its mother' : '';
   $('kin').textContent = a[o + A.flags] & 16 ? 'Perceives and learns, but acts by dice' : a[o + A.gen] ? `No. ${whole(chosen.id)}, generation ${a[o + A.gen]}, child of no. ${whole(a[o + A.parent])}${tied}` : `No. ${whole(chosen.id)}, settled as a spore that knew nothing`;
   $('dive').textContent = cam.ts > INSIDE ? 'Step back out' : 'Look inside';
-  facts('body', [['Cells', whole(a[o + A.size])], ['Levels', String(a[o + A.depth])], ['Energy', Math.round(a[o + A.energy] * 100) + '%'], ['Age in ticks', whole(a[o + A.age])], ['Young', whole(a[o + A.young])], ['Of its kind', whole(kin.get(a[o + A.kind])?.count ?? 1)]]);
+  facts('body', [['Cells', whole(a[o + A.size])], ['Levels', String(a[o + A.depth])], ['Energy', Math.round(a[o + A.energy] * 100) + '%'], ['Age in ticks', whole(a[o + A.age])], ['Young', whole(a[o + A.young])], ['Of its kind', whole(kin.get(a[o + A.kind])?.count ?? 1)], ...(mind.genes.acts.some(g => g.feed > .3) && d[10] > 0 ? [['Gets food open', Math.round(d[10] * 100) + '%'], ['Ground', KIND_OF_GROUND[d[11]]]] : [])]);
+  $('here').hidden = !mind.genes.acts.some(g => g.feed > .3);
+  $('here').innerHTML = `Food here opens along${hold(Math.round(s[LOCKS + d[11]] * 60) / 60)}. It cannot see that, and has to find out by trying.`;
   const eaten = mind.genes.meals, all = eaten.reduce((x, y) => x + y, 0);
   $('meals').hidden = !all;
   eaten.forEach((v, i) => { $('meals').children[i].style.flex = v / (all || 1) + 1e-4; $('meals').children[i].hidden = v < .01 * all; });
@@ -742,12 +766,14 @@ function panel(force) {
   $('split').children[0].style.flex = cx + .001; $('split').children[1].style.flex = un + .001;
   $('split').title = `Complexity ${cx.toFixed(1)}, inaccuracy ${un.toFixed(1)} nats`;
   $('next').textContent = d[8] < 1 ? '' : `A candidate for level ${levels.length + 1} is listening. It joins the body at +6 nats of evidence and has ${d[7] < 0 ? '−' : '+'}${Math.abs(d[7]).toFixed(1)}.`;
+  const least = Math.min(...[...$('acts').children].map((_, u) => d[16 + 6 * u]));
   [...$('acts').children].forEach((e, u) => {
-    const q = d.subarray(10 + 6 * u, 16 + 6 * u);
+    const q = d.subarray(12 + 6 * u, 18 + 6 * u);
     if (q.length < 6) return;
     e.classList.toggle('now', a[o + A.action] === u);
     e.children[1].firstChild.style.width = clamp(q[5] * 100, 0, 100) + '%';
-    e.children[2].textContent = (q[1] + q[2]).toFixed(1);
+    const more = q[4] - least;
+    e.children[2].textContent = more < .05 ? 'least' : '+' + (more < 9.95 ? more.toFixed(1) : whole(more));
   });
 }
 function relative() {
@@ -762,6 +788,8 @@ function inspect() {
   mind = {genes, stride: genes.senses.length + EXTRA, detail: buffer(3).slice(), fields: buffer(4).slice(), levels: buffer(5).slice()};
 }
 function choose(id) {
+  /* Its mind may have moved on since the last picture was taken. */
+  snapshot();
   const o = view.at.get(id);
   hoverCell = -1; $('tip').hidden = true;
   if (id === null || o === undefined) { chosen = null; mind = null; if (cam.ts > INSIDE) cam.ts = home(); panel(true); return; }
@@ -926,8 +954,8 @@ function begin(s) {
   sim.pm_new(seed, 44, ['first', 'evolved', 'shapes'].indexOf($('from').value));
   for (const [id, k] of RULES) sim.pm_rule(k, +$(id).value);
   sim.pm_rule(2, $('grow').checked ? 1 : 0); sim.pm_rule(3, $('breed').checked ? 1 : 0);
-  lives.clear(); kin.clear(); world.t = []; world.pop = []; world.census = []; recorded = 0; painted = -1;
-  chosen = mind = null; owed = 0;
+  lives.clear(); kin.clear(); world.t = []; world.pop = []; world.census = []; recorded = 0; painted = -1; worlds++; grain = [];
+  chosen = mind = null; owed = busy = 0; ready = false;
   growing = 1000; rushed = performance.now();
   snapshot(); record();
   Object.assign(cam, {tx: W / 2, ty: H / 2, x: W / 2, y: H / 2, s: least(), ts: least(), follow: true});
@@ -939,30 +967,34 @@ function resize() {
   for (const c of [glc, ink]) { c.width = Math.round(vw * dpr); c.height = Math.round(vh * dpr); }
   cam.ts = clamp(cam.ts, least(), NEAREST); cam.s = clamp(cam.s, least(), NEAREST);
 }
-/* A tick has to fit into a frame, so births stop at as many organisms as this machine can carry. */
-let cost = 0;
+/* Births stop at as many organisms as this machine can carry, which is as many as can think within
+   30 ms. That is longer than a frame, so they think in slices while their last move is still being shown. */
+const MINDS = 6;
+let cost = 0, busy = 0, ready = false;
 function afford(ms) {
   cost += (ms - cost) * .02;
   const n = buffer(2)[2];
-  if (n > 40) sim.pm_rule(5, clamp(Math.round(n * 13 / cost), 80, 240));
+  if (n > 40) sim.pm_rule(5, clamp(Math.round(n * 30 / cost), 80, 240));
 }
 function frame(now) {
   const dt = Math.min(.1, (now - last) / 1000 || 0); last = now;
   if (playing) {
     owed = growing ? 1e4 : Math.min(owed + dt * TICKS_PER_SECOND * speed, 1e4);
-    let stepped = false, steps = 0; const begun = performance.now(), until = begun + (growing ? 45 : 14);
-    while (owed >= 1 && performance.now() < until) {
-      sim.pm_step(); owed--; steps++; stepped = true;
+    let stepped = false, steps = 0; const begun = performance.now(), until = begun + (growing ? 45 : speed > 100 ? 28 : owed >= 1 ? 14 : 7);
+    while ((owed >= 1 || !ready) && performance.now() < until) {
+      if (!ready) { ready = !!sim.pm_think(MINDS); continue; }
+      sim.pm_step(); owed--; steps++; stepped = true; ready = false;
       if (growing && performance.now() - rushed > 6000) growing = 1;
       if (growing && !--growing) { owed = 0; snapshot(); arrive(); break; }
       if (++recorded % 10 === 0) { snapshot(); record(); }
     }
-    if (steps) afford((performance.now() - begun) / steps);
+    busy += performance.now() - begun;
+    if (steps) { afford(busy / steps); busy = 0; }
     /* A slow machine drops time instead of falling ever further behind. */
-    if (owed >= 1) owed = Math.min(owed, 1.999) % 1;
+    owed = Math.min(owed, 1);
     if (stepped) { snapshot(); inspect(); }
   }
-  const t = speed > 100 || growing ? 1 : clamp(owed % 1, 0, 1);
+  const t = speed > 100 || growing ? 1 : clamp(owed, 0, 1);
   const o = chosen ? view.at.get(chosen.id) : undefined;
   const ease = calm.matches ? 1 : 1 - Math.exp(-dt * 5);
   if (o !== undefined && cam.follow) { const p = pose(o, t); cam.tx = p.x; cam.ty = p.y - (vw < 560 ? 34 : 20) / cam.s; }

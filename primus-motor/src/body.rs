@@ -5,6 +5,7 @@
 //! ring and a coral differ only in where the lines run. Contexts sit where their states are.
 
 use crate::genome::{Genome, Shoot, LOOSE};
+use crate::math::length;
 use crate::mind::Mind;
 
 /// Distance at which neighbouring cells touch, in a body that is neither loose nor dense.
@@ -71,7 +72,7 @@ impl Limb {
 fn room(lines: &[[f64; 4]], girths: &[f64], scale: f64, enough: usize, seats: &mut Vec<(i32, i32, i32)>) -> f64 {
     seats.clear();
     for ([x, y, dx, dy], girth) in lines.iter().zip(girths) {
-        let far = (scale * dx.hypot(*dy)).max(1e-9);
+        let far = (scale * length(*dx, *dy)).max(1e-9);
         let along = (far / PITCH).ceil();
         let across = (scale * girth / PITCH).round().max(1.0);
         let thin = -(100.0 * (scale * girth / PITCH).clamp(THIN, 1.0)) as i32;
@@ -166,7 +167,7 @@ impl Skeleton {
         // Balance it on the middle of the body.
         let (mut x, mut y, mut z) = (0.0, 0.0, 1e-9);
         for l in &lines {
-            let w = l[2].hypot(l[3]);
+            let w = length(l[2], l[3]);
             x += w * (l[0] + 0.5 * l[2]);
             y += w * (l[1] + 0.5 * l[3]);
             z += w;
@@ -206,17 +207,17 @@ impl Skeleton {
     fn nearest(&self, x: f64, y: f64, crowd: &[f64]) -> usize {
         let far = |i: usize| {
             let (dx, dy) = self.onto(i, x, y);
-            (dx.hypot(dy) + 0.4) * crowd[i].clamp(0.3, 3.0)
+            (length(dx, dy) + 0.4) * crowd[i].clamp(0.3, 3.0)
         };
         (0..self.lines.len()).map(|i| (far(i), i)).fold((f64::INFINITY, 0), |a, b| if b.0 < a.0 { b } else { a }).1
     }
 
     /// A place for the `i`th of `n` cells, spread evenly along all the lines.
     pub fn seat(&self, i: usize, n: usize) -> (f64, f64) {
-        let total: f64 = self.lines.iter().map(|l| l[2].hypot(l[3])).sum();
+        let total: f64 = self.lines.iter().map(|l| length(l[2], l[3])).sum();
         let mut u = total * (i as f64 + 0.5) / n as f64;
         for l in &self.lines {
-            let w = l[2].hypot(l[3]);
+            let w = length(l[2], l[3]);
             if u <= w {
                 let f = u / w.max(1e-9);
                 return (l[0] + f * l[2], l[1] + f * l[3]);
@@ -257,7 +258,7 @@ impl Mind {
         // How crowded each line is, against an even share of the tissue.
         let mut crowd = vec![0.0; self.skeleton.lines.len()];
         self.cells.iter().for_each(|c| crowd[c.line] += 1.0);
-        let tissue = |(l, w): (&[f64; 4], &[f64; 2])| l[2].hypot(l[3]) * (w[0] + w[1]);
+        let tissue = |(l, w): (&[f64; 4], &[f64; 2])| length(l[2], l[3]) * (w[0] + w[1]);
         let all: f64 = self.skeleton.goal.iter().zip(&self.skeleton.thick).map(tissue).sum();
         for (c, x) in crowd.iter_mut().zip(self.skeleton.goal.iter().zip(&self.skeleton.thick)) {
             *c /= (n as f64 * tissue(x) / all).max(1e-6);
@@ -295,7 +296,7 @@ impl Mind {
                 self.cells[i].line = self.skeleton.nearest(x / loose, y / loose, &crowd);
             }
             let (sx, sy) = self.skeleton.onto(self.cells[i].line, x / loose, y / loose);
-            let off = loose * sx.hypot(sy);
+            let off = loose * length(sx, sy);
             let w = self.skeleton.thick[self.cells[i].line];
             // Outside the limb it is a leash.
             let out = (off - 0.25 * loose * (w[0] + w[1]) - 0.15).max(0.0);
@@ -401,7 +402,7 @@ impl Mind {
     pub fn limbs(&self, step: f64) -> impl Iterator<Item = (f64, f64)> + '_ {
         let loose = self.genome.t[LOOSE];
         self.skeleton.lines.iter().flat_map(move |&[x, y, dx, dy]| {
-            let n = (loose * dx.hypot(dy) / step).ceil().max(1.0);
+            let n = (loose * length(dx, dy) / step).ceil().max(1.0);
             (0..=n as usize).map(move |i| (loose * (x + dx * i as f64 / n), loose * (y + dy * i as f64 / n)))
         })
     }
@@ -453,7 +454,7 @@ mod tests {
                 assert!(!s.lines.is_empty() && s.lines.len() <= LINES + 28, "{} lines", s.lines.len());
                 assert!(s.lines.iter().flatten().all(|x| x.is_finite()));
                 let (x, y) = s.seat(n / 2, n);
-                assert!(x.hypot(y) < 1.0 + n as f64 * PITCH, "{n} cells reach {}", x.hypot(y));
+                assert!(length(x, y) < 1.0 + n as f64 * PITCH, "{n} cells reach {}", length(x, y));
             }
         }
     }

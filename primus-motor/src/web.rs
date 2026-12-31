@@ -1,8 +1,8 @@
 //! The bridge to the page: a plain C ABI over WebAssembly, no bindings generator.
 //!
 //! JavaScript calls `pm_step`, then `pm_snapshot`, then reads flat buffers straight out of linear
-//! memory through `pm_ptr` / `pm_len` (32-bit floats) and `pm_ground` / `pm_water` (bytes, four
-//! channels per spot, ready to be textures). The strides below are the whole contract; the
+//! memory through `pm_ptr` / `pm_len` (32-bit floats) and `pm_ground` / `pm_water` / `pm_coat` (bytes,
+//! four, four and one per spot, ready to be textures). The strides below are the whole contract; the
 //! constants at the top of `web/app.js` mirror them.
 
 use crate::context::Level;
@@ -83,6 +83,12 @@ pub extern "C" fn pm_new(seed: u32, founders: u32, from: u32) {
     APP.with(|a| *a.borrow_mut() = Some(App { world, out: Buffers::default() }));
 }
 
+/// Think ahead for so many minds; true when all have decided and the tick is ready to happen.
+#[no_mangle]
+pub extern "C" fn pm_think(minds: u32) -> bool {
+    with(|a| a.world.think_some(minds as usize))
+}
+
 #[no_mangle]
 pub extern "C" fn pm_step() {
     with(|a| a.world.step())
@@ -121,7 +127,7 @@ pub extern "C" fn pm_touch(what: u32, x: f32, y: f32) {
                 let s = w.spore(g);
                 (s.x, s.y, s.px, s.py) = (x, y, x, y);
                 s.ground = vec![idx(x as i64, y as i64) as u32];
-                s.dice = what == 2;
+                s.lack = if what == 2 { Lack::Choice } else { Lack::Nothing };
             }
         }
     })
@@ -185,7 +191,7 @@ pub extern "C" fn pm_snapshot() {
             let best = g.enzymes.iter().max_by(|a, b| a.share.total_cmp(&b.share)).unwrap();
             let bite = g.acts.iter().map(|a| a.bite).fold(0.0, f64::max);
             let act = a.act();
-            let flags = (a.percept.grown > 0) as u32 + 2 * a.percept.stunted as u32 + 4 * (a.bitten > 0.0) as u32 + 8 * (a.fed > 0.0) as u32 + 16 * a.dice as u32;
+            let flags = (a.percept.grown > 0) as u32 + 2 * a.percept.stunted as u32 + 4 * (a.bitten > 0.0) as u32 + 8 * (a.fed > 0.0) as u32 + 16 * (a.lack == Lack::Choice) as u32;
             agents.extend([
                 a.id as f32,
                 a.x as f32,
@@ -276,9 +282,10 @@ pub extern "C" fn pm_snapshot() {
             w.tally.eaten as f32,
             w.species.iter().filter(|s| s.count > 0).count() as f32,
             w.agents.iter().map(|a| a.generation).max().unwrap_or(0) as f32,
-            w.agents.iter().filter(|a| a.dice).count() as f32,
+            w.agents.iter().filter(|a| a.lack == Lack::Choice).count() as f32,
             w.agents.iter().map(|a| a.mind.genome.senses.len() as f32).sum::<f32>() / n,
         ]);
+        stats.extend(p.locks.map(|l| l as f32));
     })
 }
 
@@ -306,6 +313,8 @@ pub extern "C" fn pm_inspect(id: u32) -> u32 {
             m.levels.last().map_or(0.0, |l: &Level| l.lbf) as f32,
             m.levels.last().map_or(0, |l| l.cells.len()) as f32,
             a.peak as f32,
+            a.deft as f32,
+            w.place.coat(a.x, a.y) as f32,
         ]);
         for p in &m.prospects {
             detail.extend([p.risk, p.salience, p.novelty, p.future, p.total, p.p].map(|v| v as f32));
@@ -371,6 +380,13 @@ pub extern "C" fn pm_water() -> *const u8 {
     APP.with(|a| a.borrow().as_ref().map_or(std::ptr::null(), |a| a.out.water.as_ptr()))
 }
 
+/// Which coat food wears where. It never changes; the grips that open them are the last of the world
+/// statistics.
+#[no_mangle]
+pub extern "C" fn pm_coat() -> *const u8 {
+    APP.with(|a| a.borrow().as_ref().map_or(std::ptr::null(), |a| a.world.place.coat.as_ptr()))
+}
+
 fn buffer(b: &Buffers, which: u32) -> &[f32] {
     match which {
         0 => &b.agents,
@@ -410,7 +426,7 @@ mod tests {
             (a.id, a.mind.senses(), a.mind.acts(), a.mind.cells.len())
         });
         assert_eq!(pm_inspect(id), 1);
-        assert_eq!(pm_len(3), 10 + acts * 6);
+        assert_eq!(pm_len(3), 12 + acts * 6);
         assert_eq!(pm_len(4), cells * (senses + FIELD_TAIL));
         assert_eq!(pm_inspect(u32::MAX), 0);
         assert_eq!(with(|a| (a.out.ground.len(), a.out.water.len())), (4 * W * H, 4 * W * H));

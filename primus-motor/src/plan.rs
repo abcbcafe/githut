@@ -7,6 +7,15 @@
 //!
 //! and an action is drawn from Q(u) = softmax( -precision * G(u) ).
 //!
+//! Novelty has two parts. What an act does for the body's energy always counts in full. Where it leads
+//! and what places look like count, like salience, by a factor that is inherited (`WONDER`) and starts
+//! at 0; 1 is the full theory. A mind with many cells never finishes learning which one follows which,
+//! so at 1 its curiosity never settles (see the README).
+//!
+//! What can be learned counts for the next step only. The tail below treats a cell as the same at
+//! every visit, so novelty in it would be credited again and again for something that one try settles:
+//! 0.2 nats became several, and drowned out hunger.
+//!
 //! There is no preference over anything outside the body, so ambiguity about the outside enters
 //! only through salience: with flat preferences, risk + ambiguity = -salience + constant.
 //! Body energy is sensed directly and its predicted change is a point estimate, so risk reduces to
@@ -17,7 +26,7 @@
 //! first step uses the full belief. A bounded number of cells is refreshed per tick, so a mind can
 //! grow without slowing down its owner's planning.
 
-use crate::genome::{BETA, PRECISION};
+use crate::genome::{BETA, PRECISION, WONDER};
 use crate::math::Rng;
 use crate::mind::{Mind, Prospect, Values, GENERAL, KN};
 
@@ -29,6 +38,9 @@ const REFRESH: usize = 14;
 /// "do u, then keep going (with the act this body travels by) for this many steps". One step is
 /// often too small to make a difference that any cell can represent; several are not.
 const STRIDES: [usize; 3] = [2, 5, 12];
+
+/// And before travelling it may do u more than once. With food behind you one turn brings you no nearer.
+const TIMES: [usize; 3] = [1, 3, 6];
 
 /// Position on the energy axis: lower knot and fraction toward the next.
 #[inline]
@@ -62,22 +74,24 @@ impl Mind {
     /// Average prospects of a typical state: what an unknown transition is worth.
     fn refresh_typical(&mut self) {
         let mut v = [0.0f32; KN];
-        let mut nov = 0.0;
         let mut z = 1e-9;
         for c in &self.cells {
             let w = c.visits as f32;
             for k in 0..KN {
                 v[k] += w * c.value[k];
             }
-            nov += c.visits * c.novelty;
             z += c.visits;
         }
         self.vbar = v.map(|x| x / z as f32);
-        self.nbar = nov / z;
     }
 
-    /// One Bellman-like backup of the expected free energy at cell `s`, for every energy level.
-    fn refresh(&mut self, s: usize, curiosity: f64) {
+    /// What being in cell `s` promises. A mind that takes its cells for one sees no difference.
+    fn worth(&self, s: usize) -> &Values {
+        if self.blurred { &self.vbar } else { &self.cells[s].value }
+    }
+
+    /// One Bellman-like backup of the risk ahead of cell `s`, for every energy level.
+    fn refresh(&mut self, s: usize) {
         let acts = self.acts();
         for u in 0..acts {
             // The guess only matters while experience is thin, and changes slowly.
@@ -97,37 +111,34 @@ impl Mind {
         cost.clear();
         let mut best = [f32::INFINITY; KN];
         for u in 0..acts {
-            let mut gain = self.novelty(s, u);
             let row = &self.cells[s].rows[u];
             let z = row.n + beta;
             let w = beta / z;
-            gain += w * self.nbar;
             let (known, open) = if row.guess.is_empty() { (0.0, w) } else { (w * GENERAL, w * (1.0 - GENERAL)) };
             // Average the successors' values first; interpolation along energy is linear anyway.
             let mut future = self.vbar.map(|v| open as f32 * v);
             for e in &row.next {
                 let p = e.n / z;
-                let c = &self.cells[e.to];
-                gain += p * c.novelty;
+                let v = self.worth(e.to);
                 for k in 0..KN {
-                    future[k] += p as f32 * c.value[k];
+                    future[k] += p as f32 * v[k];
                 }
             }
             for &(to, q) in &row.guess {
-                let (p, v) = ((known * q) as f32, &self.cells[to].value);
+                let (p, v) = ((known * q) as f32, self.worth(to));
                 for k in 0..KN {
                     future[k] += p * v[k];
                 }
             }
             let flux = (self.flux(s, u) * (KN - 1) as f64) as f32;
-            let gain = (curiosity * gain) as f32;
+            let ahead: Values = std::array::from_fn(|k| hunger[k] + horizon * future[k]);
             let mut row: Values = [death; KN];
             for (k, c) in row.iter_mut().enumerate().skip(1) {
                 let x = k as f32 + flux;
                 if x > 0.0 {
                     let i = (x as usize).min(KN - 2);
                     let f = (x - i as f32).min(1.0);
-                    *c = hunger[i] + (hunger[i + 1] - hunger[i]) * f - gain + horizon * (future[i] + (future[i + 1] - future[i]) * f);
+                    *c = ahead[i] + (ahead[i + 1] - ahead[i]) * f;
                 }
             }
             for k in 0..KN {
@@ -152,7 +163,7 @@ impl Mind {
     }
 
     /// Expected free energy of travelling on from an imagined sensation, for each stride.
-    pub fn stride(&mut self, mut o: Vec<f32>, mut energy: f64, curiosity: f64) -> [f64; STRIDES.len()] {
+    pub fn stride(&mut self, mut o: Vec<f32>, mut energy: f64) -> [f64; STRIDES.len()] {
         let death = self.death();
         let horizon = self.genome.horizon();
         let gait = self.gait;
@@ -171,14 +182,8 @@ impl Mind {
             discount *= horizon;
             if step == STRIDES[k] {
                 let p = locate(energy);
-                let (mut value, mut gain) = (0.0, 0.0);
-                for (s, q) in self.place(&o, gait, step as f64) {
-                    value += q * at(&self.cells[s].value, p);
-                    gain += q * (self.novelty(s, gait) + self.cells[s].novelty);
-                }
-                // What is learned on the way, taking the far end as typical of it.
-                let learned = curiosity * gain * (1.0 - discount) / (1.0 - horizon);
-                out[k] = paid - learned + discount * value;
+                let value: f64 = self.place(&o, gait, step as f64).into_iter().map(|(s, q)| q * at(self.worth(s), p)).sum();
+                out[k] = paid + discount * value;
                 k += 1;
             }
         }
@@ -197,20 +202,20 @@ impl Mind {
                 if let Some(e) = self.cells[s].rows[u].next.iter().max_by(|a, b| a.n.total_cmp(&b.n)) {
                     let to = e.to;
                     if i == 0 {
-                        self.refresh(to, curiosity);
+                        self.refresh(to);
                     }
                 }
             }
-            self.refresh(s, curiosity);
+            self.refresh(s);
         }
         for _ in 0..(self.cells.len() / 4).clamp(3, REFRESH) {
             let s = rng.below(self.cells.len());
-            self.refresh(s, curiosity);
+            self.refresh(s);
         }
 
         let death = self.death();
         let horizon = self.genome.horizon();
-        let beta = self.genome.t[BETA];
+        let (beta, wonder) = (self.genome.t[BETA], self.genome.t[WONDER]);
         let acts = self.acts();
         let mut prospects = vec![Prospect::default(); acts];
         self.pred.clear();
@@ -247,20 +252,19 @@ impl Mind {
             let e1 = energy + flux;
             let p = locate(e1);
             let mut future = unknown * at(&self.vbar, p);
-            novelty += unknown * self.nbar;
             let mut q: Vec<(usize, f64)> = Vec::with_capacity(self.touched.len());
             for &t in &self.touched {
                 let r = self.pred[t];
                 self.pred[t] = 0.0;
-                future += r * at(&self.cells[t].value, p);
-                novelty += r * self.cells[t].novelty;
+                future += r * at(self.worth(t), p);
+                novelty += r * self.cells[t].novelty * wonder;
                 q.push((t, r));
             }
             q.sort_by(|a, b| b.1.total_cmp(&a.1));
             q.truncate(8);
             let mass: f64 = q.iter().map(|x| x.1).sum();
             q.iter_mut().for_each(|x| x.1 /= mass);
-            out.salience = mass * self.state_information(&q);
+            out.salience = if wonder > 0.0 { wonder * mass * self.state_information(&q) } else { 0.0 };
             out.novelty = novelty;
             out.risk = self.genome.hunger(e1.clamp(0.0, 1.0));
             out.future = horizon * future;
@@ -272,18 +276,34 @@ impl Mind {
         }
 
         // Score the longer policies with the forward model and sum them into their first action.
-        let mut scores = vec![[f64::INFINITY; 1 + STRIDES.len()]; acts];
+        let mut scores = vec![[f64::INFINITY; 1 + TIMES.len() * STRIDES.len()]; acts];
         for u in 0..acts {
             scores[u][0] = prospects[u].total;
             let mut next = Vec::new();
             let flux = self.forward[u].predict(&now, &mut next);
             let known = prospects[u].risk - curiosity * (prospects[u].salience + prospects[u].novelty);
-            for (i, tail) in self.stride(next, energy + flux, curiosity).into_iter().enumerate() {
-                let g = known + horizon * tail;
-                scores[u][1 + i] = g;
-                if g < prospects[u].total {
-                    prospects[u].total = g;
-                    prospects[u].future = horizon * tail;
+            let (mut e, mut paid, mut discount, mut done, mut ahead) = (energy + flux, 0.0, horizon, 1, Vec::new());
+            for (r, &times) in TIMES.iter().enumerate() {
+                while done < times {
+                    let flux = self.forward[u].predict(&next, &mut ahead);
+                    std::mem::swap(&mut next, &mut ahead);
+                    next.iter_mut().for_each(|x| *x = x.clamp(-1.0, 1.0));
+                    e += flux;
+                    paid += discount * if e > 0.0 { self.genome.hunger(e.min(1.0)) } else { death };
+                    discount *= horizon;
+                    done += 1;
+                }
+                if e <= 0.0 {
+                    break;
+                }
+                for (i, far) in self.stride(next.clone(), e).into_iter().enumerate() {
+                    let tail = paid + discount * far;
+                    let g = known + tail;
+                    scores[u][1 + r * STRIDES.len() + i] = g;
+                    if g < prospects[u].total {
+                        prospects[u].total = g;
+                        prospects[u].future = tail;
+                    }
                 }
             }
         }
@@ -301,11 +321,16 @@ impl Mind {
 
 #[cfg(test)]
 mod tests {
+    use crate::genome::Genome;
+    use crate::math::Rng;
+    use crate::mind::{Mind, FEED, FOOD};
     use crate::trials::corridor;
 
-    /// The claim the whole simulator rests on, with its controls: same body, same corridor.
-    /// It holds for a short corridor. In long ones curiosity costs more than it finds; see
-    /// `lab corridor` and the README.
+    /// The claim the whole simulator rests on: same body, same corridor, but one infers what to do and
+    /// the other throws dice. It holds for a short corridor; see `lab corridor` for long ones.
+    ///
+    /// This used to demand that a mind without curiosity does worse. It no longer does: a hungry mind
+    /// tries what it does not know because everything it does know costs energy.
     #[test]
     fn finds_food_it_was_never_told_about() {
         const RUNS: u64 = 160;
@@ -317,10 +342,29 @@ mod tests {
                 jobs.into_iter().map(|j| j.join().unwrap()).sum()
             })
         };
-        let (curious, incurious, random) = (survivors(1.0), survivors(0.0), survivors(f64::NAN));
-        println!("of {RUNS}: curious {curious}, incurious {incurious}, random {random}");
+        let (curious, random) = (survivors(1.0), survivors(f64::NAN));
+        println!("of {RUNS}: curious {curious}, random {random}");
         assert!(curious >= 144, "curious agents should almost always survive: {curious}");
-        assert!(curious > incurious, "{curious} against {incurious}");
         assert!(random <= 8, "{random}");
+    }
+
+    /// The control that asks what cells are worth to the mind: they differ, but it cannot tell.
+    #[test]
+    fn a_mind_that_takes_its_cells_for_one_expects_the_same_everywhere() {
+        let mut rng = Rng::new(3);
+        let mut m = Mind::new(Genome::founder());
+        for t in 0..400u32 {
+            let good = t / 20 % 2 == 0;
+            let mut o = vec![0.0; m.senses()];
+            o[FOOD] = if good { 0.9 } else { -0.9 };
+            m.perceive(&o, FEED, if good { 0.02 } else { -0.01 }, 99, t);
+            m.divide(t, &mut rng);
+            m.act(0.5, 1.0, &mut rng);
+        }
+        assert!(m.cells.len() > 1);
+        let differ = |m: &Mind| (1..m.cells.len()).any(|s| m.worth(s) != m.worth(0));
+        assert!(differ(&m));
+        m.blurred = true;
+        assert!(!differ(&m));
     }
 }

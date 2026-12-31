@@ -6,6 +6,12 @@ pub struct Rng {
     s: [u64; 4],
 }
 
+/// Length of a vector. `f64::hypot` is exact to the last digit, and in WebAssembly that costs a tenth of
+/// every tick.
+pub fn length(x: f64, y: f64) -> f64 {
+    (x * x + y * y).sqrt()
+}
+
 impl Rng {
     pub fn new(seed: u64) -> Self {
         let mut x = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);

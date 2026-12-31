@@ -25,13 +25,14 @@ To build it yourself on Arch:
 ```sh
 sudo pacman -S --needed rustup && rustup default stable
 ./build.sh                                   # writes dist/index.html
-cargo test --release                         # 35 tests, about 15 seconds
-cargo run --release --bin lab -- controls 1500
+cargo test --release                         # 40 tests, about 30 seconds
+cargo run --release --bin lab -- controls 3000
 ```
 
 The Rust crate has no dependencies. `lab` runs every experiment quoted below: `ecology`, `evolve`,
 `drift`, `garden`, `bodies`, `growth`, `controls`, `rivals`, `compass`, `corridor`, `ceiling`,
-`motion` and `balance`. The table on spinning is the exception: it comes from a one-off program.
+`motion` and `balance`. The exceptions come from one-off programs and say so: the table on spinning, and
+three comparisons under "How thinking came to matter".
 `lab shapes target/shapes.svg` draws what the founders and random mutants grow into. `lab ark` packs
 what `lab evolve` left behind into `assets/ark.bin`.
 
@@ -50,17 +51,17 @@ cells.
 | Hidden states | grown, divided and fused by comparing model evidence | `src/mind.rs` |
 | Slower contexts | the same kind of model again, reading states instead of sensations | `src/context.rs` |
 | Actions | drawn from a softmax over negative expected free energy | `src/plan.rs` |
-| Which sensations and actions there are | a genome: four lists of genes and twenty-six numbers | `src/genome.rs` |
+| Which sensations and actions there are | a genome: four lists of genes and twenty-eight numbers | `src/genome.rs` |
 | Sensations and energy | bodies, metabolism, heredity and species; nothing about minds | `src/world.rs` |
-| What there is to sense and eat | light, currents, rock, vents, scents and three foods | `src/place.rs` |
+| What there is to sense and eat | light, currents, rock, vents, scents, three foods and their grain | `src/place.rs` |
 
 One tick, forwards: `world` senses → `perceive` (infer, maybe grow, learn) → `divide` → `reduce` →
 `act` → `world` moves, feeds, burns energy.
 
 ## The model
 
-It is an infinite hidden Markov model with actions. The first cells have nine continuous sensors and
-six actions; their descendants have whatever their genes say.
+It is an infinite hidden Markov model with actions. The first cells have eleven continuous sensors and
+eight actions, three of which feed; their descendants have whatever their genes say.
 
 **Perception.** `F = complexity - accuracy`. At the optimum this equals `-ln p(o)`, which is what the
 panel plots.
@@ -76,8 +77,20 @@ panel plots.
   earned 6 nats of evidence and is dropped when it loses its keep. Then the next candidate starts.
 
 **Action.** `G = risk - salience - novelty + G of the future`: stay near the preferred energy, look
-where a look would settle where you are, try what would teach you something. All in nats, with no
-weights between the terms.
+where a look would settle where you are, try what would teach you something. All in nats.
+
+*Novelty is counted in two parts.* What an act does for the body's energy always counts in full. Where
+an act leads and what places look like count, like salience, by a factor that is inherited (*wonder*).
+At 1 this is the full theory. The first cells start at 0, and evolution is free to raise it. What can
+be learned counts for the next step only: further ahead the plan would credit the same discovery at every
+visit. See "How thinking came to matter".
+
+*Plans* are an act done once, three or six times and then travelling up to twelve steps, or an act and then
+whatever the cells it leads to are worth.
+
+*Certainty fades, beliefs do not.* What an act did for the body is remembered, but how sure the mind is of
+it fades with an inherited time constant (*memory*, 400 ticks at first). So an act that disappointed
+long ago becomes worth another try.
 
 **Heredity.** A well-fed body buds off children, each with a small, softened copy of its
 best-supported beliefs and a mutated genome. When a child has a sense or an action its mother lacked,
@@ -88,10 +101,10 @@ the inherited beliefs are carried across: known channels keep what was learned, 
 A genome has no fixed length. It holds four lists whose genes can be copied, lost, invented, and
 exchanged between related bodies that are close together:
 
-- **Senses.** Twelve kinds (taste, slope and strength of a scent, nearest body, its size, light,
-  warmth, current, rock, pain, gut, an inner clock), each with its own tuning, angle, reach and
+- **Senses.** Thirteen kinds (taste, slope and strength of a scent, nearest body, its size, light,
+  warmth, current, rock, pain, gut, the kind of ground, an inner clock), each with its own tuning, angle, reach and
   acuity. Every sense costs energy.
-- **Actions.** Any mixture of moving, turning, feeding and biting. What an action is good for is not
+- **Actions.** Any mixture of moving, turning, feeding and biting, and the grip to feed with. What an action is good for is not
   written anywhere; each mind has to find out. One gene for a turn gives a turn to either side.
 - **Enzymes.** Each digests what lies near it on a chemistry wheel. Narrow ones do it better, and all
   share one gut.
@@ -101,10 +114,11 @@ exchanged between related bodies that are close together:
   boomerang or a bell. More make a star or a pinwheel. The next shoot grows in pairs on every copy of
   the one before, so copying one gene turns a star into a feathered star.
 
-Twenty-six single numbers cover the rest: flesh, leaves, armour, spines, jaws, a hold on the ground,
+Twenty-eight single numbers cover the rest: flesh, leaves, armour, spines, jaws, a hold on the ground,
 the space between cells, preferred warmth, when and how to breed, how far to throw the young or
 whether to keep them attached, how much of the mind to pass on, how much to mix and mutate, the
-priors of the mind (how readily it grows, how hungry it expects to be, how decisive it is), and two
+priors of the mind (how readily it grows, how hungry it expects to be, how decisive it is, how soon it
+doubts what it knows, how much it wonders about places), and two
 for stripes, which nothing in the world responds to.
 
 The wheel ties it together. Foods, flesh, scents, receptors and enzymes all have a place on it, so
@@ -134,11 +148,10 @@ worlds, without breeding (`lab bodies 1500`). Lifetimes in ticks, compared with 
 
 | | worm | ring | spiral | pinwheel | bell | star | feathered star |
 |---|---|---|---|---|---|---|---|
-| grazers (drop: 993) | -17 ± 30 | -1 ± 29 | -8 ± 23 | -22 ± 28 | -66 ± 24 | -61 ± 34 | -48 ± 27 |
-| vent-dwellers (drop: 672) | +8 ± 28 | +29 ± 32 | -12 ± 23 | +21 ± 27 | -17 ± 27 | -14 ± 33 | -15 ± 30 |
+| grazers (drop: 1174) | -14 ± 25 | +10 ± 27 | +11 ± 24 | -17 ± 28 | -80 ± 24 | -30 ± 30 | -24 ± 20 |
+| vent-dwellers (drop: 890) | -14 ± 30 | -14 ± 32 | -22 ± 23 | -24 ± 28 | -60 ± 23 | -24 ± 26 | -54 ± 27 |
 
-Not much, then. Bells may do a little worse as grazers; the other differences are within two standard
-errors. What a wide body gains in ground it loses in speed. That is why so many shapes can live side by
+Not much, then. Bells do a little worse; the other differences are within two standard errors. What a wide body gains in ground it loses in speed. That is why so many shapes can live side by
 side, and it also means that most of the variety you see is not adaptation.
 
 Two earlier versions were less even. Drag had an upper limit, and evolution grew bodies wide enough
@@ -152,6 +165,9 @@ day and favours north and south in turn. Mats grow around vents in the dark deep
 for most. A vent fades after 12 to 30 days, while its successor opens beside it. Detritus is what the
 dead and the wasteful leave behind; a quarter of what a gut cannot use is lost on the way. The current
 carries it and it settles where the water is slow.
+All food has a grain. There are six kinds of ground, each with its own grain, and a mouth gets four times as
+much when its grip runs along it. The grain of each kind of ground turns at random, about once in 1,500
+ticks. Bodies can sense which kind of ground they are on, but not its grain.
 Leaves live on light but need detritus as fertiliser, and shade each other. Reefs stop bodies, scent
 and current, and small bodies fit through gaps that large ones do not.
 
@@ -167,22 +183,27 @@ every 150 ticks. A new spore takes the place of the one most like it.
 
 ## Does evolution do any work?
 
-Four worlds ran for 50,000 ticks (56 of their days) from the five kinds of founder
-(`lab evolve 50000`). They held 1 to 16 species of more than three members at a time, usually about 6.
-The starting organisms of the page come from these runs.
+Eight worlds ran for 50,000 ticks (56 of their days) from the five kinds of founder
+(`lab evolve 50000 out 0`, and `16` for the second four). They held 2 to 17 species of more than three
+members at a time, usually about 7. The starting organisms of the page come from these runs.
 
 - **Better, not just different.** 20 evolved and 20 founding spores, equally ignorant, were put into
   each of 16 worlds that none of their ancestors had seen, breeding true (`lab garden 3000`). After
-  750 ticks there were 22 against 16, after 3,000 ticks 139 against 7.
+  750 ticks there were 60 against 29, after 3,000 ticks 135 against 17.
 - **Selection or drift?** Each world had a shadow population with the same births and deaths, dealt
-  out at random. In all four worlds the living had a higher energy level they expect to have and were
-  stricter about it, made new cells less readily, preferred warmer water, and had fewer enzymes, fewer
-  spines and slimmer bodies than their shadow. That is 7 of 40 traits, where luck alone would give
-  about 5. So most of this could be luck.
+  out at random. Four of 42 traits differed from the shadow in the same direction in all eight worlds, where
+  luck alone would give 0.3: slimmer bodies, less rooting in the ground, cheaper upkeep and more
+  digestion of detritus. Thirteen did so in at least seven worlds, where luck would give 3. The other
+  nine are less armour, fewer enzymes, fewer senses, fewer young kept attached, shorter waits between
+  broods, smaller gifts to the young, fewer mutations, more digestion of flesh, and minds that plan
+  further ahead. Some of these hang together: fewer senses make cheaper bodies.
 
 ## How hunters came to evolve
 
-Until this version no lineage lived by hunting, although one founder had jaws. Flesh was never more
+*The numbers in this section come from the version in which hunters first evolved, before the grain of the
+food and the present way of planning. How they fare now is in the first table.*
+
+Before that version no lineage lived by hunting, although one founder had jaws. Flesh was never more
 than 4% of a world's diet. There were five obstacles:
 
 1. **Hunters could not digest their prey.** The inside of a body was as varied as its skin. A scripted
@@ -212,8 +233,9 @@ is a body that got more than half of all its energy from flesh:
 | | flesh in the diet, mean of the second half | highest at any time | three or more hunters alive |
 |---|---|---|---|
 | before | 0% | 4% | not counted |
-| now | 11% | 41% | at 40% of checkpoints |
-| now, four unused worlds | 13% | 28% | at 80% of checkpoints |
+| with hunters | 11% | 41% | at 40% of checkpoints |
+| with hunters, four unused worlds | 13% | 28% | at 80% of checkpoints |
+| present version, eight worlds | 11% | 23% | at 61% of checkpoints |
 
 In one unused world a family of species lived on 45 to 69% flesh from tick 27,500 to tick 47,500.
 
@@ -262,12 +284,14 @@ half of 50,000 ticks, mean of four worlds:
 | first rules | 31% | 25% | 6% | 37% | 1% |
 | second rules | 16% | 4% | 67% | 11% | 1% |
 | third rules, before hunters | 49% | 19% | 15% | 17% | 0% |
-| present rules | 20% | 27% | 27% | 16% | 11% |
-| present rules, four other worlds 48% | 21% | 8% | 10% | 13% |
+| with hunters | 20% | 27% | 27% | 16% | 11% |
+| with hunters, four other worlds | 48% | 21% | 8% | 10% | 13% |
+| present rules | 13% | 39% | 27% | 10% | 11% |
+| present rules, four other worlds | 20% | 29% | 27% | 13% | 11% |
 
-The last row matters most. I chose the present rules by looking at the same four worlds as in the row
-above it, but not at the other four. With hunters came faster algae, and at first light and the vents
-fell behind (6% and 9%). Mats grow a quarter faster than under the third rules for that reason.
+The rows for other worlds matter most, because I chose the rules by looking at the same four worlds each
+time. With hunters came faster algae, and at first light and the vents fell behind (6% and 9%). Under the
+present rules mats grow a third more slowly, but a mouthful of them is worth 1.6 times as much.
 
 What was wrong:
 
@@ -286,9 +310,8 @@ What was wrong:
 The last two only work together. With the full store alone vent-dwellers still climbed, to 33 to 60%
 after 30,000 ticks. With poorer vents alone the vents emptied in all four worlds.
 
-What is still lopsided: these are means, and single worlds differ a lot. In the four unused worlds algae fed about half
-of life again and the vents only 8%. In one of the tuned worlds mats made up 60% of the diet.
-Populations still boom and crash.
+What is still lopsided: these are means, and single worlds differ a lot. In one of the eight worlds mats fed
+3% of life, and in five of them detritus fed 41 to 46%. Populations still boom and crash.
 
 `lab balance` is the short test: evolved kinds from several worlds meet for 8,000 ticks. It is quick,
 but it misled me. It rated the second rules best, and in the long run those did worst.
@@ -320,7 +343,7 @@ rooted stars their fresh fertiliser, so light is worth more and they breed when 
 My first explanation was that long arms worked like windmills, bringing in more ground than travelling
 does. Counted over more than about ten ticks they do not, and the change to the physics that followed
 from it is gone. `lab motion` keeps an eye on it now: with breeding, over 3,000 ticks, evolved bodies
-circle in 3 to 4% of all windows and no common species does so a third of the time.
+circle in 4% of all windows, and one of 57 common species did so more than a third of the time.
 
 ## Is growth really unlimited?
 
@@ -331,45 +354,115 @@ many cells as there are causes (`lab ceiling`):
 
 | distinct causes | 10 | 30 | 100 | 300 | 1000 | 3000 |
 |---|---|---|---|---|---|---|
-| cells | 10 | 30 | 100 | 300 | 1024 | 3026 |
+| cells | 10 | 30 | 100 | 301 | 1023 | 3123 |
 
-*In the simulated world growth slows but does not stop.* Four agents that cannot starve went from 8-18
-cells at tick 250 to 120-183 at tick 16,000 and 268-333 at tick 32,000 (`lab growth 32000`). Their
-free energy fell from 22-24 nats per tick to 17-20 at tick 8,000 and was 18-19 at the end. Three ended
-with two levels and one with three.
+*In the simulated world growth slows but does not stop.* Four agents that cannot starve went from 15-30
+cells at tick 250 to 322-488 at tick 16,000 and 422-809 at tick 32,000 (`lab growth 32000`). Their
+free energy fell from 30-31 nats per tick to 26-28 at tick 8,000 and 24-25 at the end. Two ended with
+one level and two with two.
 
-*Mortal bodies are limited by food.* The largest at any checkpoint of the long runs had 296 cells, and
-the median in a world was between 8 and 46. Beyond that, the limits are your computer's memory and time: a tick
+*Mortal bodies are limited by food.* The largest at any checkpoint of the long runs had 347 cells, and
+the median in a world was between 8 and 40. Beyond that, the limits are your computer's memory and time: a tick
 costs time in proportion to the number of organisms and, less steeply, of cells.
+
+## How thinking came to matter
+
+Under the rules before this, evolved organisms gained little from thinking. The same three duels and the
+same five lifetimes, measured on the old version and on this one, each with the organisms that had
+evolved under it (`lab rivals 1500 evolved`, 16 worlds, and `lab controls 3000 evolved`, 48 worlds):
+
+| evolved organisms without ... | lifetime lost, before | now | share of a shared world, before | now |
+|---|---|---|---|---|
+| choosing by inference | 35% | 61% | 17 ± 4% | 3 ± 1% |
+| using their cells | 8% | 16% | 47 ± 5% | 19 ± 4% |
+| growing at all | 15% | 22% | | |
+| curiosity | 1% | nothing (-2 ± 3%) | 50 ± 6% | 46 ± 3% |
+
+In a duel both kinds start with 24 bodies, are alike in every gene and breed true. A share of 50% means that
+the missing part is worth nothing. "Without using their cells" means that the body grows as usual but the
+mind plans as if all its cells were one, the average of them. There is no duel for growth, because a body
+of one cell never gets to breed.
+
+**The mind had nothing at stake.** This was the main fault, and it was mine. Being half empty cost a body
+0.4 nats per tick, about as much as it expected to learn from trying any odd thing, so its choices were
+close to noise. Now it costs 40. Three faults of planning went with it. The five first kinds without
+breeding, 24 worlds of 2,500 ticks, each change undone by itself (a one-off program):
+
+| | mean lifetime | lost without choosing |
+|---|---|---|
+| the present mind | 1808 | 49% |
+| hunger as weak as before | 1019 | 9% |
+| no plans of the kind "turn three times, then travel" | 1617 | 43% |
+| novelty counted again at every future visit | 1678 | 45% |
+| novelty kept separately for every cell | 1784 | 48% |
+| all four undone | 1145 | 19% |
+
+The last but one makes no measurable difference. It stayed because it is simpler.
+
+**The world gives them something to find out.** Learning pays when the world changes between generations
+but is regular within a life. That is
+[Stephens' argument](https://scilit.com/publications/7d28cead326d5918284edc783fad0111) (1991), and
+[fruit flies](https://pmc.ncbi.nlm.nih.gov/articles/PMC4136563) have been seen to evolve what they learn
+well by it. Hence the grain of the food. Genes can supply grips, but which one works on which ground,
+right now, has to be found out. With food that opens to every grip, the same evolved organisms lose 39%
+of their lives without choosing instead of 61%. Part of that may simply be that food which opens badly is
+also less food.
+
+**What it buys them.** Evolved bodies without breeding, 24 worlds of 1,500 ticks (a one-off program):
+
+| | feeding | hurrying | mean energy | hungry (below half) | food they get open |
+|---|---|---|---|---|---|
+| thinking | 70% of the time | 11% | 0.67 | 29% | 50% |
+| taking their cells for one | 63% | 6% | 0.57 | 41% | 48% |
+| throwing dice | 50% | 37% | 0.42 | 63% | 44% |
+
+So mostly they know when to eat and do not waste energy. They choose the right grip only a little more often
+than chance.
+
+**Curiosity is still worth nothing.** I found no setting that changes that. An untried act looks as if it
+were free, while every act a mind knows costs energy. So a hungry mind tries things as it is. When untried
+acts are expected to cost what resting costs, curiosity pays again in the corridor (135 against 122 of 160
+survive), but both do worse than with that innocent optimism (160 and 160). The full theory, with
+*wonder* at 1, was a handicap wherever I tried it.
+
+**What it costs.** Planning further ahead takes about twice the computing time per organism. The page
+spreads the thinking over the frames between two ticks, so it can hold about as many as before, but at Max
+it gets through fewer ticks per second.
 
 ## Does the theory do any work?
 
-Each row removes one part. 16 spores that cannot breed, 32 worlds, 1,500 ticks. The loss is measured
-world by world against the first row (`lab controls 1500`, and `lab controls 1500 evolved`):
+Each row removes one part. 16 spores that cannot breed, 48 worlds, 3,000 ticks. The loss is measured
+world by world against the first row (`lab controls 3000`, and `lab controls 3000 evolved`):
 
-| | founders: mean lifetime | loss | evolved: mean lifetime | loss |
+| | first cells: mean lifetime | loss | evolved: mean lifetime | loss |
 |---|---|---|---|---|
-| active inference | 993 ± 23 | | 938 ± 23 | |
-| no curiosity | 861 ± 24 | 132 ± 22 | 937 ± 16 | 1 ± 26 |
-| no growth | 720 ± 22 | 273 ± 25 | 885 ± 20 | 53 ± 28 |
-| random actions | 652 ± 25 | 341 ± 20 | 712 ± 25 | 226 ± 28 |
+| active inference | 1847 ± 47 | | 1579 ± 41 | |
+| no curiosity | 2051 ± 44 | -204 ± 49 | 1609 ± 41 | -30 ± 43 |
+| no growth | 1984 ± 48 | -137 ± 73 | 1233 ± 39 | 345 ± 43 |
+| cells as one | 1257 ± 29 | 590 ± 50 | 1326 ± 35 | 253 ± 43 |
+| random actions | 1184 ± 46 | 663 ± 49 | 614 ± 25 | 964 ± 48 |
 
-With breeding and competition in one world, 12 against 12, random actors were down to 1 per world by
-tick 2,500, when inferring agents averaged 85 (`lab rivals 2500`).
+The same in competition, with breeding: 24 of each kind in one world, 16 worlds. Share that the lacking kind
+holds after 1,500 ticks; 50% would mean that the part is worth nothing (`lab rivals 1500`, and
+`lab rivals 1500 evolved`):
+
+| without ... | first cells | evolved |
+|---|---|---|
+| curiosity | 54 ± 2% | 46 ± 3% |
+| cells (as one) | 11 ± 1% | 19 ± 4% |
+| choice (random actions) | 31 ± 3% | 3 ± 1% |
 
 What to hold against these numbers:
 
-- **Thinking is worth less to evolved kinds than before hunters came.** Choosing actions by inference
-  still gives them 226 of 938 ticks. But curiosity now gives them nothing measurable, where it was
-  worth 66 ± 23 ticks under the third rules, and growth 53 instead of 306. Food is richer now and
-  starving takes longer, so there is less to gain from knowing more. The first cells still profit
-  from all three.
-- **Curiosity can hurt.** In a bare corridor with 150 steps of energy it helps when food is near (158 of
-  160 survive against 130 without) and hurts when it is far (4 against 11): it also pays for learning
-  things that do not feed you (`lab corridor`).
-- **Founders are poor navigators.** Hungry and on bare ground, they do not steer towards the smell of
-  food better than chance would. A ten-line scripted forager with the same senses survives in 188 of
-  192 cases, against 74 (`lab compass 1500`).
+- **Curiosity is worth nothing.** Without it the first cells even live longer. The section above says why.
+- **Growth means two things.** A bigger body also stores more, and without growth nobody breeds. "Cells
+  as one" is the fairer question to the mind.
+- **For the first cells growth does not pay in lifetime.** Bigger bodies burn more. It pays in young.
+- **They are poor navigators.** Hungry and on bare ground, the first cells do not steer towards the smell
+  of food any better than chance would. A ten-line scripted forager with the same senses survives in 185
+  of 192 cases, against 126 of those that think and 54 of those that throw dice (`lab compass 1500`).
+- **A corridor shows the limits of planning.** With food six places away 160 of 160 survive, with or without
+  curiosity, and none that throws dice. At nine places it is 84, at sixteen 2 (`lab corridor`).
 - **The world was tuned.** I changed food, vents, costs and the number of niches until thinking paid
   and more than one way of life lasted. Tuning used worlds 0 to 999, the same ones `evolve` starts
   from, and for the balance of foods worlds 10,500 to 10,507. Garden, controls, rivals and compass use
@@ -378,7 +471,8 @@ What to hold against these numbers:
 ## Approximations and choices
 
 - Planning treats future states as known after the first step. It plans over cells and a grid of
-  energy levels, plus short "turn, then walk" policies rolled out with a learned linear model.
+  energy levels, plus short policies (an act up to six times, then travelling) rolled out with a learned
+  linear model.
 - Only some cells have their plans refreshed on each tick, so that large minds stay affordable.
 - Salience is a lower bound on the mutual information, not the exact value.
 - Belief keeps the six most probable states.

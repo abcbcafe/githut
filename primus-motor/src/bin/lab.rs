@@ -7,10 +7,10 @@
 //!   `evolve 50000 out 4 peaceful` starts with world 4 and without the founding hunter
 //! - `drift <directory>`: the comparison with that shadow, from the last checkpoint
 //! - `garden`: those genomes (or the ark's) against the founders, in worlds new to both
-//! - `ark <directory>`: pack a cross-section of those genomes into `assets/ark.bin`
+//! - `ark <directory>...`: pack a cross-section of those genomes into `assets/ark.bin`
 //! - `growth`, `ceiling`: how large a mind gets, in a world and in a bare stream of causes
 //! - `controls`, `rivals`, `compass`, `corridor`: what each part of the theory is worth
-//!   (`controls 1500 evolved` asks it of the ark's genomes instead of the founders)
+//!   (`controls 3000 evolved` and `rivals 1500 evolved` ask it of the ark's genomes)
 //! - `bodies`: the same creatures with different shapes
 //! - `balance`: whether several ways of life last (`balance 12000 first`, or files of genomes)
 //! - `motion`: how they get about, and how many go in circles (`motion 3000 evolved`, or `first`)
@@ -42,9 +42,9 @@ fn main() {
         "drift" => drift(args.get(2).map_or("target/evolved", |s| s.as_str())),
         "growth" => growth(ticks(60_000)),
         "garden" => garden(ticks(3000), args.get(3).map(|s| s.as_str())),
-        "ark" => ark(args.get(2).map_or("target/evolved", |s| s.as_str())),
-        "controls" => controls(ticks(1500), args.get(3).is_some_and(|s| s == "evolved")),
-        "rivals" => rivals(ticks(3000)),
+        "ark" => ark(if args.len() > 2 { args[2..].to_vec() } else { vec!["target/evolved".into()] }),
+        "controls" => controls(ticks(3000), args.get(3).is_some_and(|s| s == "evolved")),
+        "rivals" => rivals(ticks(1500), args.get(3).is_some_and(|s| s == "evolved")),
         "compass" => compass(ticks(1500)),
         "corridor" => corridors(),
         "ceiling" => ceiling(),
@@ -252,16 +252,16 @@ fn garden(ticks: u64, from: Option<&str>) {
 
 /// Pack a cross-section of what `evolve` left behind into the file the page starts from: twelve
 /// genomes from each world, chosen to be as different from each other as possible.
-fn ark(from: &str) {
+fn ark(from: Vec<String>) {
     let mut bytes = Vec::new();
-    for seed in 0..4 {
+    for (from, seed) in from.iter().flat_map(|f| (0..4).map(move |seed| (f, seed))) {
         let all = unpack(&std::fs::read(format!("{from}/genomes-{seed}.bin")).expect("run `lab evolve` first"));
         let mut kept = vec![all[0].clone()];
         while kept.len() < 12.min(all.len()) {
             let lonely = |g: &Genome| kept.iter().map(|k| k.distance(g)).fold(f64::INFINITY, f64::min);
             kept.push(all.iter().max_by(|a, b| lonely(a).total_cmp(&lonely(b))).unwrap().clone());
         }
-        println!("world {seed}: {} of {} genomes, least distance {:.2}", kept.len(), all.len(), kept.last().map_or(0.0, |l| kept[..kept.len() - 1].iter().map(|k| k.distance(l)).fold(f64::INFINITY, f64::min)));
+        println!("{from}, world {seed}: {} of {} genomes, least distance {:.2}", kept.len(), all.len(), kept.last().map_or(0.0, |l| kept[..kept.len() - 1].iter().map(|k| k.distance(l)).fold(f64::INFINITY, f64::min)));
         bytes.extend(kept.iter().flat_map(|g| g.encode()).flat_map(|x| x.to_le_bytes()));
     }
     std::fs::write("assets/ark.bin", &bytes).expect("assets/ark.bin");
@@ -503,21 +503,22 @@ fn controls(ticks: u64, evolved: bool) {
     let ark = unpack(include_bytes!("../../assets/ark.bin"));
     let base = Rules { breeding: false, floor: 0, founders: vec![Genome::founder()], ..Rules::default() };
     let conditions = [
-        ("active inference", base.clone(), false),
-        ("no curiosity", Rules { curiosity: 0.0, ..base.clone() }, false),
-        ("no growth", Rules { growth: false, ..base.clone() }, false),
-        ("random actions", base, true),
+        ("active inference", Lack::Nothing),
+        ("no curiosity", Lack::Curiosity),
+        ("no growth", Lack::Growth),
+        ("cells as one", Lack::Cells),
+        ("random actions", Lack::Choice),
     ];
-    let seeds = 32u64;
+    let seeds = 48u64;
     let jobs: Vec<_> = (0..conditions.len()).flat_map(|c| (0..seeds).map(move |s| (c, s))).collect();
     let results = parallel(jobs, |(c, s)| {
-        let mut rules = conditions[c].1.clone();
+        let mut rules = base.clone();
         if evolved {
             let mut rng = Rng::new(s);
             rules.founders = (0..16).map(|_| ark[rng.below(ark.len())].clone()).collect();
         }
         let mut w = World::new(FRESH + s, 16, rules);
-        w.agents.iter_mut().for_each(|a| a.dice = conditions[c].2);
+        w.agents.iter_mut().for_each(|a| a.lack = conditions[c].1);
         let mut lived = 0.0;
         for _ in 0..ticks {
             w.step();
@@ -536,7 +537,8 @@ fn controls(ticks: u64, evolved: bool) {
         // World by world, because some worlds are kinder than others to everybody.
         let (lost, sl) = spread(&of(0).zip(of(c)).map(|(a, b)| a.1 - b.1).collect::<Vec<_>>());
         println!(
-            "{name:18}  mean lifetime {m:5.0} ± {se:3.0} ticks, shorter by {lost:4.0} ± {sl:3.0}   per world: {:4.1} alive at the end, {:4.1} starved, {:4.1} eaten",
+            "{name:18}  mean lifetime {m:5.0} ± {se:3.0} ticks, shorter by {lost:4.0} ± {sl:3.0} ({:3.0} %)   per world: {:4.1} alive at the end, {:4.1} starved, {:4.1} eaten",
+            100.0 * lost / (m + lost),
             mean(r.iter().map(|r| r.2 as f64)),
             mean(r.iter().map(|r| r.3 as f64)),
             mean(r.iter().map(|r| r.4 as f64))
@@ -544,31 +546,40 @@ fn controls(ticks: u64, evolved: bool) {
     }
 }
 
-/// Fitness, measured the only way that counts: both kinds in one world, breeding, competing for
-/// the same food. Half of the founders act by inference and half by dice.
-fn rivals(ticks: u64) {
-    let checkpoints = 4;
-    let runs = parallel((0..16u64).collect(), |s| {
-        let mut w = World::new(FRESH + s, 24, Rules { floor: 0, founders: vec![Genome::founder()], ..Rules::default() });
-        w.agents.iter_mut().enumerate().for_each(|(i, a)| a.dice = i % 2 == 0);
-        let mut out = Vec::new();
-        for t in 0..=ticks {
-            if t % (ticks / checkpoints) == 0 {
-                let dice = w.agents.iter().filter(|a| a.dice).count();
-                out.push((w.agents.len() - dice, dice));
+/// Fitness, measured the only way that counts: both kinds in one world, breeding, competing for the
+/// same food. They are alike in every gene and breed true, but one of them lacks a part of the theory
+/// and so do all its young. Growth is not among them: a body of one cell never gets to breed, so that
+/// contest would be decided before it starts. A mind that takes its cells for one is the fair question.
+fn rivals(ticks: u64, evolved: bool) {
+    let pool = if evolved { unpack(include_bytes!("../../assets/ark.bin")) } else { Genome::founders() };
+    let (checkpoints, seeds) = (3, 16u64);
+    let parts = [("curiosity", Lack::Curiosity), ("cells", Lack::Cells), ("choice", Lack::Choice)];
+    let jobs: Vec<_> = (0..parts.len()).flat_map(|p| (0..seeds).map(move |s| (p, s))).collect();
+    let runs = parallel(jobs, |(p, s)| {
+        let mut w = World::new(FRESH + s, 0, Rules { floor: 0, mutation: 0.0, ceiling: 160, ..Rules::default() });
+        for _ in 0..24 {
+            let g = pool[w.rng.below(pool.len())].clone();
+            for lack in [Lack::Nothing, parts[p].1] {
+                w.spore(g.clone()).lack = lack;
             }
-            w.step();
         }
-        out
+        let mut out = Vec::new();
+        for t in 1..=ticks {
+            w.step();
+            if t % (ticks / checkpoints) == 0 {
+                let lacking = w.agents.iter().filter(|a| a.lack != Lack::Nothing).count();
+                out.push(((w.agents.len() - lacking) as f64, lacking as f64));
+            }
+        }
+        (p, out)
     });
-    println!("inference against dice in one world, mean of {} worlds", runs.len());
-    for k in 0..=checkpoints as usize {
-        println!(
-            "tick {:6}   inference {:5.1}   dice {:5.1}",
-            k as u64 * ticks / checkpoints,
-            mean(runs.iter().map(|r| r[k].0 as f64)),
-            mean(runs.iter().map(|r| r[k].1 as f64))
-        );
+    println!("24 {} of each kind in one world, {seeds} worlds, breeding true", if evolved { "evolved spores" } else { "founders" });
+    for (p, (name, _)) in parts.iter().enumerate() {
+        let of: Vec<_> = runs.iter().filter(|r| r.0 == p).map(|r| &r.1).collect();
+        let counts: Vec<String> = (0..checkpoints as usize).map(|k| format!("{:5.1} : {:5.1}", mean(of.iter().map(|r| r[k].0)), mean(of.iter().map(|r| r[k].1)))).collect();
+        let shares: Vec<f64> = of.iter().map(|r| r[checkpoints as usize - 1]).filter(|l| l.0 + l.1 > 0.0).map(|l| 100.0 * l.1 / (l.0 + l.1)).collect();
+        let (m, se) = spread(&shares);
+        println!("whole against no {name:10} {}   the lacking kind ends with {m:3.0} ± {se:2.0} % of a world", counts.join("   "));
     }
 }
 
@@ -581,7 +592,7 @@ fn compass(ticks: u64) {
         let curiosity = if c == 1 { 0.0 } else { 1.0 };
         let mut w = World::new(FRESH + s, 12, Rules { breeding: false, floor: 0, curiosity, founders: vec![Genome::founder()], ..Rules::default() });
         for a in w.agents.iter_mut() {
-            a.dice = c == 2;
+            a.lack = if c == 2 { Lack::Choice } else { Lack::Nothing };
             a.oracle = c == 3;
         }
         let mut sums = [[0.0f64; 2]; 2];
@@ -639,7 +650,7 @@ fn ceiling() {
     println!("one mind; every cause is a random point in sensor space, seen about 20 times, noise 0.03");
     for line in parallel(vec![10usize, 30, 100, 300, 1000, 3000], |causes| {
         let mut rng = Rng::new(FRESH + causes as u64);
-        let at: Vec<Obs> = (0..causes).map(|_| (0..9).map(|_| rng.f() * 2.0 - 1.0).collect()).collect();
+        let at: Vec<Obs> = (0..causes).map(|_| (0..11).map(|_| rng.f() * 2.0 - 1.0).collect()).collect();
         let mut m = Mind::new(Genome::founder());
         let t0 = Instant::now();
         for t in 0..20 * causes {

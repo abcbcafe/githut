@@ -217,11 +217,13 @@ pub struct Row {
     pub n: f64,
     pub next: Vec<Edge>,
     pub flux: f64,
+    /// Experience behind that, as it stood when it was last `seen`. It fades with time.
     pub flux_n: f64,
+    pub seen: u32,
     /// Where the forward model says this would lead: a few likely cells. Refreshed now and then.
     pub guess: Vec<(usize, f64)>,
-    /// Information still to be gained here, and the evidence at which that was computed.
-    novelty: (f64, f64),
+    /// Information still to be gained here, and the evidence and the tick at which that was computed.
+    novelty: (f64, f64, u32),
 }
 
 impl Row {
@@ -442,11 +444,12 @@ pub struct Mind {
     /// The act used for going places, repeated in the longer policies.
     pub(crate) gait: usize,
     pub last: Obs,
-    /// Value and novelty of "somewhere typical", for transitions never seen.
+    /// Value of "somewhere typical", for transitions never seen.
     pub vbar: Values,
+    /// Handicap for control experiments: plans as if all cells were one, the average of them.
+    pub blurred: bool,
     /// Scratch: expected free energy per act and energy level.
     pub(crate) cost: Vec<Values>,
-    pub nbar: f64,
     pub prospects: Vec<Prospect>,
     pub popularity_total: f64,
     /// Which half of which cell the last observation fell to.
@@ -464,6 +467,7 @@ pub struct Mind {
     pub(crate) touched: Vec<usize>,
     pub(crate) next_id: u32,
     pub(crate) clock: usize,
+    now: u32,
     /// Body plan, grown from the genes for the present number of cells.
     pub skeleton: Skeleton,
     pub form: Form,
@@ -485,8 +489,8 @@ impl Mind {
             forward: vec![Forward::new(senses); acts],
             last: vec![0.0; senses],
             vbar: [0.0; KN],
+            blurred: false,
             cost: Vec::new(),
-            nbar: 0.0,
             prospects: vec![Prospect::default(); acts],
             popularity_total: 0.0,
             half: None,
@@ -501,6 +505,7 @@ impl Mind {
             touched: Vec::new(),
             next_id: 0,
             clock: 0,
+            now: 0,
             skeleton: Skeleton::default(),
             form: Form::default(),
             beat: 0,
@@ -578,6 +583,7 @@ impl Mind {
     pub fn perceive(&mut self, o: &Obs, u: usize, flux: f64, mut afford: usize, tick: u32) -> Percept {
         let mut out = Percept::default();
         self.prior.ground.see(o);
+        self.now = tick;
         let bins = o.len() as f64 * RESOLUTION.ln();
         let ln_unborn = self.ln_unborn(o);
 
@@ -737,9 +743,17 @@ impl Mind {
                     self.cells[s].rows[u].add(t, q * r);
                 }
             }
-            self.cells[s].rows[u].learn_flux(flux, q);
+            let keep = self.keep(self.cells[s].rows[u].seen);
+            let row = &mut self.cells[s].rows[u];
+            row.flux_n *= keep;
+            row.seen = self.now;
+            row.learn_flux(flux, q);
         }
-        self.forward[u].learn(&self.last, o, flux);
+        let keep = self.keep(self.forward[u].seen);
+        let forward = &mut self.forward[u];
+        forward.wear(keep);
+        forward.seen = self.now;
+        forward.learn(&self.last, o, flux);
         self.last.clone_from(o);
     }
 
@@ -803,6 +817,7 @@ impl Mind {
             let mut weak = a.rows[u].clone();
             weak.scale((1.0 / weak.n.max(1.0)).min(1.0));
             b.rows[u].flux = weak.flux;
+            b.rows[u].seen = weak.seen;
             b.rows[u].flux_n = weak.flux_n.min(2.0);
             a.rows[u].flux_n = weak.flux_n.min(2.0);
             for (cell, half) in [(&mut a, &na), (&mut b, &nb)] {
@@ -946,6 +961,7 @@ impl Mind {
 
     fn fuse(&mut self, keep: usize, gone: usize) {
         let g = self.cells[gone].clone();
+        let (now, memory) = (self.now, self.genome.t[MEMORY]);
         {
             let k = &mut self.cells[keep];
             k.field.join(&g.field);
@@ -955,11 +971,14 @@ impl Mind {
                 for e in &b.next {
                     a.add(e.to, e.n);
                 }
-                let n = a.flux_n + b.flux_n;
-                if n > 0.0 {
-                    a.flux = (a.flux * a.flux_n + b.flux * b.flux_n) / n;
-                    a.flux_n = n.min(ROW_MEMORY);
+                // What is known of either as of now.
+                let left = |r: &Row| r.flux_n * (-(now.saturating_sub(r.seen) as f64) / memory).exp();
+                let (na, nb) = (left(a), left(b));
+                if na + nb > 0.0 {
+                    a.flux = (a.flux * na + b.flux * nb) / (na + nb);
                 }
+                a.flux_n = (na + nb).min(ROW_MEMORY);
+                a.seen = now;
             }
             k.settle(&self.prior);
         }
@@ -1073,8 +1092,8 @@ impl Mind {
         child
     }
 
-    /// Expected information gain about where (s, u) leads and what it does to the body, from
-    /// trying it once more: E[ KL( Dir(c + outcome) || Dir(c) ) ], in closed form.
+    /// Expected information gain about where (s, u) leads, from trying it once more:
+    /// E[ KL( Dir(c + outcome) || Dir(c) ) ], in closed form.
     pub fn row_novelty(&self, s: usize, u: usize) -> f64 {
         let row = &self.cells[s].rows[u];
         let beta = self.genome.t[BETA];
@@ -1100,16 +1119,32 @@ impl Mind {
         }
         h += (m - seen as f64).max(0.0) * b / c0 * gain(b);
         h -= gain(c0);
-        h.max(0.0) + 0.5 * (1.0 + 1.0 / (row.flux_n + 0.5)).ln()
+        h.max(0.0)
     }
 
-    /// The same, recomputed only once the row has learned something.
+    /// How much of what was known at tick `seen` still counts.
+    fn keep(&self, seen: u32) -> f64 {
+        (-(self.now.saturating_sub(seen) as f64) / self.genome.t[MEMORY]).exp()
+    }
+
+    /// Expected information gain about what the act does for the body in situations like this one: how
+    /// much one more try would tell the general model. It shrinks with every use of the act, wherever
+    /// that was, and grows back with time. The rows of single cells do not count: with tens of cells
+    /// there is always one where an act has hardly been tried, and such a curiosity is never satisfied.
+    pub fn flux_novelty(&self, s: usize, u: usize) -> f64 {
+        let forward = &self.forward[u];
+        0.5 * (1.0 + forward.doubt(self.centre_of(s), self.keep(forward.seen))).ln()
+    }
+
+    /// What trying an act here would teach: about what it does for the body and, as far as this mind
+    /// wonders, about where it leads. Recomputed once the row has learned something, or time has passed.
     pub(crate) fn novelty(&mut self, s: usize, u: usize) -> f64 {
-        let r = &self.cells[s].rows[u];
+        let (r, wonder) = (&self.cells[s].rows[u], self.genome.t[WONDER]);
         let stamp = 1.0 + r.n + r.guess.len() as f64 * 1e-3;
-        if (r.novelty.1 - stamp).abs() > 0.02 * stamp {
-            let h = self.row_novelty(s, u);
-            self.cells[s].rows[u].novelty = (h, stamp);
+        if (r.novelty.1 - stamp).abs() > 0.02 * stamp || self.now >= r.novelty.2 + 32 {
+            let leads = if wonder > 0.0 { wonder * self.row_novelty(s, u) } else { 0.0 };
+            let h = leads + self.flux_novelty(s, u);
+            self.cells[s].rows[u].novelty = (h, stamp, self.now);
         }
         self.cells[s].rows[u].novelty.0
     }
@@ -1119,7 +1154,11 @@ impl Mind {
     pub fn flux(&self, s: usize, u: usize) -> f64 {
         let r = &self.cells[s].rows[u];
         let general = self.forward[u].flux(self.centre_of(s));
-        (r.flux * r.flux_n + 2.0 * general) / (r.flux_n + 2.0)
+        if self.blurred {
+            return general;
+        }
+        let n = r.flux_n * self.keep(r.seen);
+        (r.flux * n + 2.0 * general) / (n + 2.0)
     }
 
     /// ln fit of every cell's field to a sensation predicted `steps` ahead by action `u`.
@@ -1206,11 +1245,16 @@ fn quadratic(a: &[f32], b: &[f32], k: &[f32]) -> f32 {
 /// The `k` largest entries, largest first.
 fn top_k(w: &[f64], k: usize) -> Vec<(usize, f64)> {
     let mut best: Vec<(usize, f64)> = Vec::with_capacity(k + 1);
+    // What the next one has to beat. Most entries fail here, and that is all they cost.
+    let mut bar = f64::NEG_INFINITY;
     for (i, &x) in w.iter().enumerate() {
-        if best.len() < k || x > best[best.len() - 1].1 {
+        if x > bar || best.len() < k {
             let at = best.partition_point(|b| b.1 >= x);
             best.insert(at, (i, x));
             best.truncate(k);
+            if best.len() == k {
+                bar = best[k - 1].1;
+            }
         }
     }
     best
@@ -1221,7 +1265,7 @@ mod tests {
     use super::*;
 
     fn obs(a: f64, b: f64) -> Obs {
-        vec![a, b, 0.0, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0]
+        vec![a, b, 0.0, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0]
     }
 
     #[test]
@@ -1268,7 +1312,7 @@ mod tests {
         let (mut born, mut split) = (0, 0);
         for t in 0..400 {
             let side = if rng.f() < 0.5 { -1.0 } else { 1.0 };
-            let mut o = vec![0.0; 9];
+            let mut o = vec![0.0; m.senses()];
             for d in 0..4 {
                 o[d] = side * 1.2 * m.prior.acuity[d] + 0.03 * rng.normal();
             }
@@ -1307,14 +1351,31 @@ mod tests {
     fn novelty_shrinks_with_experience_and_untried_is_most_novel() {
         let mut m = Mind::new(Genome::founder());
         m.perceive(&obs(0.0, 0.0), REST, 0.0, 9, 0);
-        let mut last = m.row_novelty(0, FORWARD);
+        let mut last = m.row_novelty(0, FORWARD) + m.flux_novelty(0, FORWARD);
         for _ in 0..20 {
             m.cells[0].rows[FORWARD].add(0, 1.0);
             m.cells[0].rows[FORWARD].learn_flux(0.0, 1.0);
-            let h = m.row_novelty(0, FORWARD);
+            let h = m.row_novelty(0, FORWARD) + m.flux_novelty(0, FORWARD);
             assert!(h < last);
             last = h;
         }
+    }
+
+    #[test]
+    fn what_was_not_tried_for_long_becomes_worth_trying_again() {
+        let mut m = Mind::new(Genome::founder());
+        let o = obs(0.0, 0.0);
+        for t in 0..60 {
+            m.perceive(&o, if t % 2 == 0 { REST } else { FORWARD }, 0.0, 0, t);
+        }
+        let fresh = m.novelty(0, FORWARD);
+        for t in 60..2000 {
+            m.perceive(&o, REST, 0.0, 0, t);
+        }
+        let (stale, known) = (m.novelty(0, FORWARD), m.novelty(0, REST));
+        assert!(stale > 5.0 * fresh && stale > 5.0 * known, "fresh {fresh}, stale {stale}, known {known}");
+        // Certainty fades, the belief itself does not.
+        assert!(m.flux(0, FORWARD).abs() < 1e-3);
     }
 
     #[test]
@@ -1326,7 +1387,6 @@ mod tests {
         let mut row = Row::default();
         row.add(0, 3.0);
         row.add(1, 1.5);
-        row.flux_n = 1e12;
         m.cells[0].rows[LEFT] = row;
         let c = [3.0 + 1.0 / 3.0, 1.5 + 1.0 / 3.0, 1.0 / 3.0];
         let c0: f64 = c.iter().sum();

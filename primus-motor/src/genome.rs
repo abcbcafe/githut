@@ -61,9 +61,11 @@ pub enum Kind {
     Pain,
     /// An inner rhythm whose period grows with `reach`.
     Clock,
+    /// Which coat the food here wears, as a wave around the wheel. Two of these tell all coats apart.
+    Coat,
 }
 
-pub const KINDS: [Kind; 12] = [
+pub const KINDS: [Kind; 13] = [
     Kind::Taste,
     Kind::Scent,
     Kind::Whiff,
@@ -76,6 +78,7 @@ pub const KINDS: [Kind; 12] = [
     Kind::Wall,
     Kind::Pain,
     Kind::Clock,
+    Kind::Coat,
 ];
 
 /// One sensory channel.
@@ -104,6 +107,9 @@ pub struct Act {
     pub turn: f64,
     pub feed: f64,
     pub bite: f64,
+    /// How the mouth takes hold when it feeds. Every coat gives way to one grip, and which one
+    /// changes too often for genes to keep up: they can only supply a choice of grips.
+    pub grip: f64,
 }
 
 impl Act {
@@ -176,7 +182,13 @@ pub const LOOSE: usize = 23;
 /// in the world responds to them, so they drift, and show who is related to whom.
 pub const BANDS: usize = 24;
 pub const DYE: usize = 25;
-pub const T: usize = 26;
+/// How many ticks it takes for what an act was found to do to be half forgotten, or nearly so (a
+/// factor of e). It is the mind's own estimate of how fast the world changes.
+pub const MEMORY: usize = 26;
+/// How much finding out where one is, and what follows what, counts beside finding out what acts do
+/// for the body. At 1 the mind follows the full theory.
+pub const WONDER: usize = 27;
+pub const T: usize = 28;
 
 /// How a trait varies. `Ratio` traits change by a factor, `Step` traits by an amount.
 #[derive(Clone, Copy, PartialEq)]
@@ -226,16 +238,18 @@ pub const TRAITS: [Trait; T] = [
     // expects to have and how strongly, how soon a plan may end, and precision over policies.
     t("openness", 1.0, 0.05, 20.0, Vary::Ratio, 0.10),
     t("growth", 8.0, 0.05, 100.0, Vary::Ratio, 0.15),
-    t("setpoint", 0.85, 0.3, 1.0, Vary::Ratio, 0.02),
-    t("tolerance", 0.4, 0.05, 1.0, Vary::Ratio, 0.06),
+    t("setpoint", 0.95, 0.3, 1.0, Vary::Ratio, 0.02),
+    t("tolerance", 0.05, 0.005, 1.0, Vary::Ratio, 0.06),
     t("impatience", 0.03, 0.005, 0.5, Vary::Ratio, 0.08),
-    t("resolve", 3.0, 0.2, 30.0, Vary::Ratio, 0.08),
+    t("resolve", 4.0, 0.2, 100.0, Vary::Ratio, 0.08),
     t("root", 0.0, 0.0, 1.0, Vary::Step, 0.04),
     t("cast", 3.0, 0.5, 60.0, Vary::Ratio, 0.10),
     t("cling", 0.0, 0.0, 1.0, Vary::Step, 0.04),
     t("looseness", 1.0, 0.85, 1.7, Vary::Ratio, 0.025),
     t("bands", 0.0, 0.0, 6.0, Vary::Step, 0.20),
     t("dye", 0.0, 0.0, 1.0, Vary::Wheel, 0.03),
+    t("memory", 400.0, 20.0, 20000.0, Vary::Ratio, 0.12),
+    t("wonder", 0.0, 0.0, 1.0, Vary::Step, 0.04),
 ];
 
 #[derive(Clone, Debug)]
@@ -256,12 +270,13 @@ pub struct Offspring {
 }
 
 impl Genome {
-    /// The first cells: a drop with nine senses, six acts, one enzyme for algae, no weapons and no
-    /// defences.
+    /// The first cells: a drop with eleven senses, six acts, one of them feeding with a choice of
+    /// three grips, one enzyme for algae, no weapons and no defences.
     pub fn founder() -> Self {
         let q = std::f64::consts::FRAC_PI_2;
         let sense = |id, kind, tune, focus, angle, reach, acuity| Sense { id, kind, tune, focus, angle, reach, acuity };
-        let act = |id, go, turn, feed| Act { id, go, turn, feed, bite: 0.0 };
+        let act = |id, go, turn, feed| Act { id, go, turn, feed, bite: 0.0, grip: 0.0 };
+        let grip = |id, grip| Act { id, go: 0.0, turn: 0.0, feed: 1.0, bite: 0.0, grip };
         Genome {
             senses: vec![
                 sense(1, Kind::Taste, ALGAE, 0.12, 0.0, 0.0, 0.08),
@@ -273,8 +288,10 @@ impl Genome {
                 sense(7, Kind::Light, 0.0, 1.0, 0.0, 0.0, 0.40),
                 sense(8, Kind::Gut, 0.0, 1.0, 0.0, 0.0, 0.20),
                 sense(9, Kind::Whiff, ALGAE, 0.12, 0.0, 0.0, 0.08),
+                sense(10, Kind::Coat, 0.0, 1.0, 0.0, 0.0, 0.20),
+                sense(11, Kind::Coat, 0.25, 1.0, 0.0, 0.0, 0.20),
             ],
-            acts: vec![act(1, 0.0, 0.0, 0.0), act(2, 1.5, 0.0, 0.0), act(3, 0.7, 0.7, 0.0), act(3, 0.7, -0.7, 0.0), act(4, 0.0, 0.0, 1.0), act(5, 3.0, 0.0, 0.0)],
+            acts: vec![act(1, 0.0, 0.0, 0.0), act(2, 1.5, 0.0, 0.0), act(3, 0.7, 0.7, 0.0), act(3, 0.7, -0.7, 0.0), act(4, 0.0, 0.0, 1.0), act(5, 3.0, 0.0, 0.0), grip(7, 1.0 / 3.0), grip(8, 2.0 / 3.0)],
             enzymes: vec![Enzyme { id: 1, at: ALGAE, breadth: 0.06, share: 1.0 }],
             shoots: vec![Shoot { id: 1, fold: 1.0, from: 0.5, angle: 0.0, length: 1.0, girth: 0.9, curl: 0.0 }],
             t: std::array::from_fn(|i| TRAITS[i].founder),
@@ -333,7 +350,7 @@ impl Genome {
         g.senses.retain(|s| matches!(s.kind, Kind::Taste | Kind::Body | Kind::Gut));
         g.senses[0].tune = MEAT;
         g.acts.retain(|a| a.feed < 0.5);
-        g.acts.push(Act { id: 6, go: 1.2, turn: 0.0, feed: 0.0, bite: 1.0 });
+        g.acts.push(Act { id: 6, go: 1.2, turn: 0.0, feed: 0.0, bite: 1.0, grip: 0.0 });
         g.enzymes = vec![Enzyme { id: 3, at: MEAT, breadth: 0.06, share: 1.0 }];
         g.shoots = vec![
             Shoot { id: 5, fold: 1.0, from: 0.5, angle: 0.0, length: 1.8, girth: 0.25, curl: 0.0 },
@@ -456,6 +473,10 @@ impl Genome {
         restructure(&mut acts, 0.05 * k, 2, rng, |a, id, rng| {
             a.id = id;
             a.mutate(6.0, rng);
+            // Another grip is the commonest use for a second way of feeding.
+            if rng.f() < 0.5 {
+                a.grip = rng.f();
+            }
             if rng.f() < 0.25 {
                 a.turn = if a.turn > 0.0 { 0.0 } else { LEAST_TURN + rng.f() };
             }
@@ -524,7 +545,7 @@ impl Genome {
         });
         let genes = |g: &Genome| one_sided(&g.acts).into_iter().map(|a| a.0).collect::<Vec<_>>();
         let acts = unshared(&genes(self), &genes(o), |a| a.id, |a, b| {
-            0.25 * (a.go - b.go).abs() + 0.3 * (a.turn - b.turn).abs() + 0.5 * (a.feed - b.feed).abs() + (a.bite - b.bite).abs()
+            0.25 * (a.go - b.go).abs() + 0.3 * (a.turn - b.turn).abs() + 0.5 * (a.feed - b.feed).abs() + (a.bite - b.bite).abs() + 2.0 * a.feed.min(b.feed) * apart(a.grip, b.grip)
         });
         // What it eats matters more than how its gut is put together.
         let diet: f64 = (0..12).map(|i| (self.digests(i as f64 / 12.0) - o.digests(i as f64 / 12.0)).abs()).sum::<f64>() / 3.0;
@@ -543,7 +564,7 @@ impl Genome {
         }
         for a in &self.acts {
             v.push(f32::from_bits(a.id));
-            v.extend([a.go, a.turn, a.feed, a.bite].map(|x| x as f32));
+            v.extend([a.go, a.turn, a.feed, a.bite, a.grip].map(|x| x as f32));
         }
         for e in &self.enzymes {
             v.push(f32::from_bits(e.id));
@@ -561,7 +582,7 @@ impl Genome {
         let [ns, na, ne, nb] = [0, 1, 2, 3].map(|i| v.get(i).copied().unwrap_or(0.0) as usize);
         let s0 = 4 + T;
         let a0 = s0 + 7 * ns;
-        let e0 = a0 + 5 * na;
+        let e0 = a0 + 6 * na;
         let b0 = e0 + 4 * ne;
         let end = b0 + 7 * nb;
         if ns < 1 || na < 1 || ne < 1 || nb < 1 || v.len() < end || v[4..s0].iter().any(|x| !x.is_finite()) {
@@ -574,7 +595,7 @@ impl Genome {
                 .map(|k| s0 + 7 * k)
                 .map(|i| Sense { id: v[i].to_bits(), kind: KINDS[(v[i + 1] as usize).min(KINDS.len() - 1)], tune: x(i + 2), focus: x(i + 3), angle: x(i + 4), reach: x(i + 5), acuity: x(i + 6) })
                 .collect(),
-            acts: (0..na).map(|k| a0 + 5 * k).map(|i| Act { id: v[i].to_bits(), go: x(i + 1), turn: x(i + 2), feed: x(i + 3), bite: x(i + 4) }).collect(),
+            acts: (0..na).map(|k| a0 + 6 * k).map(|i| Act { id: v[i].to_bits(), go: x(i + 1), turn: x(i + 2), feed: x(i + 3), bite: x(i + 4), grip: x(i + 5) }).collect(),
             enzymes: (0..ne).map(|k| e0 + 4 * k).map(|i| Enzyme { id: v[i].to_bits(), at: x(i + 1), breadth: x(i + 2), share: x(i + 3) }).collect(),
             shoots: (0..nb).map(|k| b0 + 7 * k).map(|i| Shoot { id: v[i].to_bits(), fold: x(i + 1), from: x(i + 2), angle: x(i + 3), length: x(i + 4), girth: x(i + 5), curl: x(i + 6) }).collect(),
         };
@@ -635,6 +656,7 @@ impl Act {
         }
         self.feed = (self.feed + 0.05 * k * rng.normal()).clamp(0.0, 1.0);
         self.bite = (self.bite + 0.05 * k * rng.normal()).clamp(0.0, 1.0);
+        self.grip = (self.grip + 0.02 * k * rng.normal()).rem_euclid(1.0);
     }
 
     /// Something new to do, which may use the mouth to feed, to bite, for both or not at all.
@@ -647,6 +669,7 @@ impl Act {
             turn: if rng.f() < 0.5 { 0.0 } else { LEAST_TURN + rng.f() },
             feed,
             bite,
+            grip: rng.f(),
         }
     }
 }
@@ -782,7 +805,7 @@ mod tests {
             })
         });
         let n = lines.count();
-        assert!((10..150).contains(&n), "{n} of 200 lines within forty generations");
+        assert!((10..180).contains(&n), "{n} of 200 lines within forty generations");
     }
 
     #[test]

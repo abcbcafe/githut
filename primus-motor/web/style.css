@@ -36,7 +36,7 @@ svg{width:20px;height:20px;display:block;margin:auto;fill:none;stroke:currentCol
 #play svg{fill:currentColor;stroke:none}
 #panel{background:var(--sheet);overflow-y:auto;padding:20px 22px 28px;scrollbar-width:thin}
 .head{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
-.head h2{font-style:italic}.head button{white-space:nowrap}
+.head h2{font-style:italic;min-width:0}.head button{white-space:nowrap;flex:none}
 #kin{color:var(--soft);margin:2px 0 0}#plan{margin:2px 0 12px}
 #dive,#big,#hunter{width:100%}#big,#hunter{margin-top:10px;background:var(--slide)}#big:hover,#hunter:hover{background:var(--line)}
 .facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 10px;margin-top:16px}
@@ -49,8 +49,9 @@ svg{width:20px;height:20px;display:block;margin:auto;fill:none;stroke:currentCol
 .key,.note{font-size:14px;line-height:1.35;color:var(--soft);margin-top:8px}
 .key span{display:block}
 .key i{display:inline-block;width:10px;height:10px;border-radius:2px;margin:0 5px 0 0}
-#next{font-size:15px;color:var(--soft);margin-top:6px}
-.act{display:grid;grid-template-columns:124px minmax(0,1fr) 30px;align-items:center;gap:10px;height:26px}
+#here{margin:2px 0 10px}#next{font-size:15px;color:var(--soft);margin-top:6px}
+.act .hold,#here .hold{display:inline-block;width:15px;height:15px;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;vertical-align:-3px}
+.act{display:grid;grid-template-columns:132px minmax(0,1fr) 30px;align-items:center;gap:10px;height:26px}
 .act b{font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.act.now b{font-weight:600}
 .act u{display:block;height:10px;background:var(--line);border-radius:2px;text-decoration:none}
 .act u i{display:block;height:100%;border-radius:2px;background:var(--soft)}.act.now u i{background:var(--stain)}

@@ -6,7 +6,7 @@
 //! world, the seasons tilt it north and south, and reefs divide it.
 
 use crate::genome::{ALGAE, CHEM, DETRITUS, MAT};
-use crate::math::Rng;
+use crate::math::{length, Rng};
 
 pub const W: usize = 288;
 pub const H: usize = 192;
@@ -20,9 +20,15 @@ pub const BINS: usize = 8;
 /// Distances to rock are only known up to here.
 const FAR: f32 = 10.0;
 /// How fast bare vent ground grows over, per tick. At twice this the few vents yielded as much as all
-/// the open water, and after 50,000 ticks they fed half to nine tenths of every world.
-const MAT_GROWTH: f32 = 0.0044;
+/// the open water, and after 50,000 ticks they fed half to nine tenths of every world. Mats give more
+/// energy than other food (`RICH` in `world.rs`) and grow the slower for it.
+const MAT_GROWTH: f32 = 0.003;
 const VENTS: usize = 8;
+/// Whatever can be eaten in a region wears the coat of that region. Each of the coats gives way to
+/// one grip, and once in this many ticks, on average, to another one from then on: rarely enough for
+/// one life to find out, too often for a line of descent to be born knowing.
+pub const COATS: usize = 6;
+const SAME: f64 = 1500.0;
 const TURN: f64 = std::f64::consts::TAU;
 
 pub fn wrap(v: f64, n: usize) -> f64 {
@@ -124,6 +130,9 @@ pub struct Place {
     /// Distance to the nearest rock, up to `FAR`; negative inside.
     pub wall: Vec<f32>,
     pub warmth: Vec<f32>,
+    /// Which coat food wears where, and the grip that opens each.
+    pub coat: Vec<u8>,
+    pub locks: [f64; COATS],
     /// Algae, detritus, mats.
     pub food: [Vec<f32>; 3],
     /// How much of the first and the last each spot can hold.
@@ -156,12 +165,17 @@ impl Place {
     pub fn new(seed: u64) -> Self {
         let mut rng = Rng::new(seed ^ 0x5EA);
         let (ground, ridge, gaps) = (Waves::new(&mut rng, 14, 1.0, 5.0), Waves::new(&mut rng, 12, 3.0, 8.0), Waves::new(&mut rng, 8, 2.0, 6.0));
+        // Small enough that bodies often cross from one kind of ground to another, so that it pays to
+        // remember what worked where.
+        let regions = Waves::new(&mut rng, 8, 3.0, 7.0);
+        let mut coat = vec![0; W * H];
         let mut depth = vec![0.0; W * H];
         let mut rock = vec![false; W * H];
         for y in 0..H {
             for x in 0..W {
                 let (u, v) = ((x as f64 + 0.5) / W as f64, (y as f64 + 0.5) / H as f64);
                 depth[y * W + x] = (0.5 + 0.30 * ground.at(u, v)).clamp(0.0, 1.0) as f32;
+                coat[y * W + x] = ((0.5 * regions.at(u, v)).rem_euclid(1.0) * COATS as f64) as u8 % COATS as u8;
                 rock[y * W + x] = ridge.at(u, v).abs() < 0.12 && gaps.at(u, v) > 0.0;
             }
         }
@@ -173,6 +187,8 @@ impl Place {
             rock,
             wall: vec![FAR; W * H],
             warmth: vec![0.4; W * H],
+            coat,
+            locks: std::array::from_fn(|_| rng.f()),
             food: std::array::from_fn(|_| vec![0.0; W * H]),
             bed: vec![0.0; W * H],
             vents: Vec::new(),
@@ -277,7 +293,7 @@ impl Place {
                 _ => (self.rng.f() * W as f64, self.rng.f() * H as f64),
             };
             let room = if old.is_some() && k < 60 { 30.0 } else { 45.0 };
-            let apart = self.vents.iter().all(|o| Some((o.x, o.y)) == old || ring(o.x - v.x, W).hypot(ring(o.y - v.y, H)) > room);
+            let apart = self.vents.iter().all(|o| Some((o.x, o.y)) == old || length(ring(o.x - v.x, W), ring(o.y - v.y, H)) > room);
             if apart && sample(&self.depth, v.x, v.y) > 0.55 && sample(&self.wall, v.x, v.y) > 2.0 {
                 break;
             }
@@ -382,6 +398,11 @@ impl Place {
     }
 
     /// Light that reaches a body at a point.
+    /// The coat of what grows here.
+    pub fn coat(&self, x: f64, y: f64) -> usize {
+        self.coat[idx(x.floor() as i64, y.floor() as i64)] as usize
+    }
+
     pub fn light(&self, x: f64, y: f64) -> f64 {
         sample(&self.sun, wrap(x, W), wrap(y, H))
     }
@@ -419,6 +440,11 @@ impl Place {
 
     pub fn step(&mut self, sunlight: f64) {
         self.tick += 1;
+        for k in 0..COATS {
+            if self.rng.f() < 1.0 / SAME {
+                self.locks[k] = self.rng.f();
+            }
+        }
         if self.tick % 20 == 0 {
             self.stir();
         }
@@ -556,7 +582,7 @@ impl Place {
     pub fn outward(&self, x: f64, y: f64) -> (f64, f64) {
         let gx = sample(&self.wall, wrap(x + 1.0, W), y) - sample(&self.wall, wrap(x - 1.0, W), y);
         let gy = sample(&self.wall, x, wrap(y + 1.0, H)) - sample(&self.wall, x, wrap(y - 1.0, H));
-        let g = gx.hypot(gy);
+        let g = length(gx, gy);
         if g < 1e-3 { (0.0, 0.0) } else { (gx / g, gy / g) }
     }
 

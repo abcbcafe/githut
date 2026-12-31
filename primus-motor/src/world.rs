@@ -3,7 +3,7 @@
 //! out as metabolism; everything in between is somebody's food.
 
 use crate::genome::*;
-use crate::math::Rng;
+use crate::math::{length, Rng};
 use crate::mind::*;
 use crate::place::*;
 use std::collections::BTreeMap;
@@ -14,13 +14,20 @@ const CELL_YIELD: f64 = 0.1;
 /// Energy per tick and unit of metabolic mass: what living costs, what a mouthful brings, what a
 /// bite takes, what a leaf catches in full sun. Acts multiply the first by their effort.
 const BURN: f64 = 0.006;
-const MOUTHFUL: f64 = 0.1;
+const MOUTHFUL: f64 = 0.15;
+/// Energy in each food. Mats grow so dense that what limits their eaters is the mouth, so a wrong grip
+/// costs them more than it costs grazers on thin algae. At 1 they died out in most worlds.
+const RICH: [f64; 3] = [1.0, 1.0, 1.6];
 const BITE: f64 = 0.2;
 const LEAF_GAIN: f64 = 0.08;
 /// Leaves need what the dead leave behind: detritus used per unit of energy made, and the density
 /// at which they work at half speed.
 const FERTILISER: f64 = 0.5;
 const HALF: f64 = 0.08;
+/// How closely a grip has to fit a coat, and what a mouth gets past a coat that it does not open:
+/// enough to get by on for a while, a quarter of what somebody gets who knows better.
+const FIT: f64 = 0.12;
+const LEAK: f64 = 0.25;
 /// How much of a meal that the gut cannot use ends up as detritus. The rest is lost as heat. When all
 /// of it came back, scavengers could eat the same meal over and over, and a bad gut cost nothing.
 const EGESTED: f64 = 0.75;
@@ -74,6 +81,25 @@ impl Default for Rules {
     }
 }
 
+/// Handicaps for control experiments. An agent hands its own on to its young.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Lack {
+    Nothing,
+    /// Expects nothing of finding things out.
+    Curiosity,
+    /// Never adds a cell. That stunts the body as well: it stores less and never gets to breed.
+    Growth,
+    /// The body grows, but the mind plans as if all its cells were one.
+    Cells,
+    /// Perceives and learns, but acts by dice.
+    Choice,
+}
+
+/// How much of what it tugs at a mouth gets.
+pub fn opens(grip: f64, lock: f64) -> f64 {
+    LEAK + (1.0 - LEAK) * match_(grip, lock, FIT)
+}
+
 /// What a genome amounts to in a body, worked out once at birth.
 pub struct Organs {
     /// Response of each sense to the scent bins and to the foods.
@@ -118,9 +144,10 @@ pub struct Agent {
     pub born: u64,
     pub action: usize,
     pub rest_until: u64,
-    /// Control condition: this agent and its offspring act by dice instead of inference.
-    pub dice: bool,
-    /// Yardstick: hard-coded forager that follows its nose and eats. No agent is ever born this way.
+    pub lack: Lack,
+    /// Slow average of how far it got its food open, when there was any.
+    pub deft: f64,
+    /// Yardstick: hard-coded forager that follows its nose and is told the grip. No agent is ever born this way.
     pub oracle: bool,
     /// Experimenter's label, inherited.
     pub mark: u32,
@@ -201,7 +228,7 @@ impl Agent {
                     if out == (0.0, 0.0) {
                         // Deep inside: back towards the middle of the body.
                         let (dx, dy) = (ring(self.x - x, W), ring(self.y - y, H));
-                        let d = dx.hypot(dy).max(1e-3);
+                        let d = length(dx, dy).max(1e-3);
                         out = (dx / d, dy / d);
                     }
                     px += deep * out.0;
@@ -265,6 +292,10 @@ pub struct World {
     /// Which body was last seen on each patch of ground, and in which count.
     trod: Vec<(u32, u32)>,
     count: u32,
+    /// What everyone sensed at the start of a tick that is still being thought about, and how many have
+    /// made up their minds.
+    moment: Vec<Obs>,
+    decided: usize,
 }
 
 impl World {
@@ -281,6 +312,8 @@ impl World {
             tally: Tally::default(),
             trod: vec![(0, 0); W * H],
             count: 0,
+            moment: Vec::new(),
+            decided: 0,
         };
         for i in 0..founders {
             w.spore(w.rules.founders[i % w.rules.founders.len()].clone());
@@ -372,7 +405,8 @@ impl World {
             born: self.tick(),
             action: 0,
             rest_until: self.tick() + (0.9 * mind.genome.t[PAUSE]) as u64,
-            dice: false,
+            lack: Lack::Nothing,
+            deft: 0.0,
             oracle: false,
             mark: 0,
             peak: mind.size(),
@@ -448,7 +482,7 @@ impl World {
             let (dx, dy) = (ring(b.x - a.x, W), ring(b.y - a.y, H));
             let gap = far + r + b.radius();
             if j != i && dx.abs() < gap && dy.abs() < gap {
-                let d = dx.hypot(dy);
+                let d = length(dx, dy);
                 if d < gap {
                     near.push((d - r - b.radius(), dy.atan2(dx), b));
                 }
@@ -492,6 +526,7 @@ impl World {
                 }
                 Kind::Wall => 1.0 - (sample(&p.wall, x, y) / 4.0).clamp(0.0, 1.0),
                 Kind::Pain => (a.bitten / a.capacity() / 0.02).tanh(),
+                Kind::Coat => (std::f64::consts::TAU * (p.coat(a.x, a.y) as f64 / COATS as f64 - s.tune)).cos(),
                 Kind::Clock => (std::f64::consts::TAU * p.tick as f64 / (10.0 * (1.0 + s.reach).powf(1.5))).sin(),
             });
         }
@@ -503,12 +538,9 @@ impl World {
 
     pub fn step(&mut self) {
         // 1. Everyone senses the same moment, then infers, grows and decides on its own.
-        let sensed: Vec<Obs> = (0..self.agents.len()).map(|i| self.sense(i)).collect();
-        let tick = self.tick() as u32 + 1;
-        for (a, o) in self.agents.iter_mut().zip(sensed) {
-            a.bitten = 0.0;
-            think(a, o, &self.rules, tick, &mut self.rng);
-        }
+        self.think_some(usize::MAX);
+        self.moment.clear();
+        self.decided = 0;
 
         // 2. The place goes on, and acts meet it.
         for a in &self.agents {
@@ -537,6 +569,28 @@ impl World {
             self.spore(g);
         }
         self.census();
+    }
+
+    /// Let the next few minds think. Nothing moves before all have, so a tick can be thought out in
+    /// pieces, between the frames of a page, without changing its outcome. True once all have decided.
+    pub fn think_some(&mut self, minds: usize) -> bool {
+        if self.decided == 0 {
+            self.moment = (0..self.agents.len()).map(|i| self.sense(i)).collect();
+        }
+        let tick = self.tick() as u32 + 1;
+        let upto = self.moment.len().min(self.decided.saturating_add(minds));
+        for i in self.decided..upto {
+            let (a, o) = (&mut self.agents[i], std::mem::take(&mut self.moment[i]));
+            a.bitten = 0.0;
+            think(a, o, &self.rules, tick, &mut self.rng);
+            if a.oracle && a.act().feed > 0.5 {
+                let lock = self.place.locks[self.place.coat(a.x, a.y)];
+                let worth = |u: &usize| a.mind.genome.acts[*u].feed * opens(a.mind.genome.acts[*u].grip, lock);
+                a.action = (0..a.mind.acts()).max_by(|u, v| worth(u).total_cmp(&worth(v))).unwrap();
+            }
+        }
+        self.decided = upto;
+        upto == self.moment.len()
     }
 
     fn act(&mut self, i: usize) {
@@ -576,12 +630,14 @@ impl World {
         }
     }
 
-    /// Eat what is underneath, preferring what the gut can use. Part of the rest passes through.
+    /// Eat what is underneath, as far as the grip opens its coat, preferring what the gut can use. Part
+    /// of the rest passes through.
     fn graze(&mut self, i: usize, effort: f64) {
         let a = &mut self.agents[i];
         let diet = a.organs.diet;
         let mouth = MOUTHFUL * a.mass() * effort * (1.0 - 0.9 * a.mind.genome.t[LEAF]) / (1.0 + 0.4 * a.act().go.abs());
-        let want = mouth.min(a.capacity() - a.energy).max(0.0);
+        let open = opens(a.act().grip, self.place.locks[self.place.coat(a.x, a.y)]);
+        let want = (open * mouth).min(a.capacity() - a.energy).max(0.0);
         let mut there = [0.0f64; 3];
         let food = &mut self.place.food;
         for (t, f) in there.iter_mut().zip(food.iter()) {
@@ -591,6 +647,9 @@ impl World {
         if appeal < 1e-9 {
             return;
         }
+        // Bare ground says little about skill.
+        let dense = appeal / a.ground.len() as f64;
+        a.deft += 0.05 * dense / (dense + 0.05) * (open - a.deft);
         let mut waste = 0.0;
         for k in 0..3 {
             let got = (want * diet[k] * there[k] / appeal).min(0.6 * there[k]);
@@ -599,7 +658,7 @@ impl World {
             }
             let left = (1.0 - got / there[k]) as f32;
             a.ground.iter().for_each(|&c| food[k][c as usize] *= left);
-            a.gain(diet[k] * got, k);
+            a.gain(RICH[k] * diet[k] * got, k);
             waste += (1.0 - diet[k]) * got;
         }
         self.place.litter(1, &a.ground, EGESTED * waste / a.ground.len() as f64);
@@ -613,10 +672,10 @@ impl World {
         (0..self.agents.len()).find(|&j| {
             let b = &self.agents[j];
             let (dx, dy) = (ring(mx - b.x, W), ring(my - b.y, H));
-            if j == i || a.kin_tied(b) || dx.hypot(dy) > b.mind.form.reach + 1.5 {
+            if j == i || a.kin_tied(b) || length(dx, dy) > b.mind.form.reach + 1.5 {
                 return false;
             }
-            b.ground.iter().any(|&k| ring(mx - (k as usize % W) as f64 - 0.5, W).hypot(ring(my - (k as usize / W) as f64 - 0.5, H)) < 1.2)
+            b.ground.iter().any(|&k| length(ring(mx - (k as usize % W) as f64 - 0.5, W), ring(my - (k as usize / W) as f64 - 0.5, H)) < 1.2)
                 && a.mind.genome.distance(&b.mind.genome) > KIN
         })
     }
@@ -669,8 +728,8 @@ impl World {
             let apart = (ring(b.x - a.x, W), ring(b.y - a.y, H));
             // From the contact to the middle of the smaller body, seen as a push on `b`.
             let small = if a.size() < b.size() { (x / n + apart.0, y / n + apart.1) } else { (-x / n, -y / n) };
-            let (dx, dy) = if small.0.hypot(small.1) > 0.3 { small } else { apart };
-            let push = (0.2 * n.sqrt()).min(0.8) / dx.hypot(dy).max(0.05);
+            let (dx, dy) = if length(small.0, small.1) > 0.3 { small } else { apart };
+            let push = (0.2 * n.sqrt()).min(0.8) / length(dx, dy).max(0.05);
             self.part(i, j, push * dx, push * dy);
         }
         // Attached young hang on to a place on their mother.
@@ -685,7 +744,7 @@ impl World {
             let d = a.skin(way) + b.radius() + 0.4;
             let (x, y) = a.place_of(d * way.cos(), d * way.sin());
             let (dx, dy) = (ring(x - b.x, W), ring(y - b.y, H));
-            if dx.hypot(dy) > d + 8.0 {
+            if length(dx, dy) > d + 8.0 {
                 self.agents[i].tie = None;
                 continue;
             }
@@ -799,7 +858,7 @@ impl World {
             let a = &self.agents[i];
             let g = &a.mind.genome;
             let mate = if self.rng.f() < g.t[MIXING] {
-                let close = |b: &&Agent| b.id != a.id && ring(b.x - x, W).hypot(ring(b.y - y, H)) < r + b.radius() + 3.0;
+                let close = |b: &&Agent| b.id != a.id && length(ring(b.x - x, W), ring(b.y - y, H)) < r + b.radius() + 3.0;
                 self.agents.iter().filter(close).map(|b| &b.mind.genome).find(|m| m.distance(g) < SPECIES)
             } else {
                 None
@@ -818,11 +877,11 @@ impl World {
                     break;
                 }
             }
-            let (parent, mother, generation, dice, mark) = (a.id, a.species, a.generation + 1, a.dice, a.mark);
+            let (parent, mother, generation, lack, mark) = (a.id, a.species, a.generation + 1, a.lack, a.mark);
             let species = self.classify(&mind.genome, mother);
             bury(&mut self.bank, &mind.genome, &mut self.rng);
             let mut child = self.hatch(mind, at.0, at.1, energy);
-            (child.parent, child.species, child.generation, child.dice, child.mark) = (parent, species, generation, dice, mark);
+            (child.parent, child.species, child.generation, child.lack, child.mark) = (parent, species, generation, lack, mark);
             (child.heading, child.ph) = (away, away);
             child.tie = tied.then(|| (parent, wrap_angle(away - heading)));
             children.push(child);
@@ -852,7 +911,7 @@ pub fn bury(bank: &mut Vec<Genome>, g: &Genome, rng: &mut Rng) {
 fn think(a: &mut Agent, o: Obs, rules: &Rules, tick: u32, rng: &mut Rng) {
     // Growing is paid for in energy; a body will not spend its last reserves on it.
     let purse = |a: &Agent| {
-        if rules.growth {
+        if rules.growth && a.lack != Lack::Growth {
             ((a.energy - 0.25 * a.capacity()) / CELL_COST).max(0.0) as usize
         } else {
             0
@@ -887,16 +946,30 @@ fn think(a: &mut Agent, o: Obs, rules: &Rules, tick: u32, rng: &mut Rng) {
         } else {
             RIGHT
         }
-    } else if a.dice {
+    } else if a.lack == Lack::Choice {
         rng.below(a.mind.acts())
     } else {
-        a.mind.act(a.fraction(), rules.curiosity, rng)
+        a.mind.blurred = a.lack == Lack::Cells;
+        a.mind.act(a.fraction(), if a.lack == Lack::Curiosity { 0.0 } else { rules.curiosity }, rng)
     };
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tick_thought_out_in_slices_ends_the_same() {
+        let grown = |slice: Option<usize>| {
+            let mut w = World::new(5, 12, Rules::default());
+            for _ in 0..200 {
+                while slice.is_some_and(|n| !w.think_some(n)) {}
+                w.step();
+            }
+            w.agents.iter().map(|a| (a.x.to_bits(), a.y.to_bits(), a.energy.to_bits(), a.size())).collect::<Vec<_>>()
+        };
+        assert_eq!(grown(None), grown(Some(5)));
+    }
 
     #[test]
     fn genomes_senses_and_bodies_stay_consistent_while_everything_evolves() {
@@ -909,7 +982,7 @@ mod tests {
             w.step();
         }
         assert!(w.tally.births > 20, "only {} births", w.tally.births);
-        assert!(w.agents.iter().any(|a| a.mind.genome.senses.len() != 9), "no genome changed length");
+        assert!(w.agents.iter().any(|a| a.mind.genome.senses.len() != 11), "no genome changed length");
         for a in &w.agents {
             assert_eq!(a.sensed.len(), a.mind.genome.senses.len());
             assert_eq!(a.mind.prospects.len(), a.mind.genome.acts.len());
@@ -999,6 +1072,8 @@ mod tests {
         let mut g = Genome::founder();
         g.enzymes[0] = Enzyme { id: 9, at: DETRITUS + 0.08, breadth: 0.12, share: 1.0 };
         let mut w = World::new(1, 0, Rules::default());
+        // Every coat gives way to the grip of its first act.
+        w.place.locks = [g.acts[0].grip; COATS];
         w.place.food.iter_mut().for_each(|f| f.fill(0.0));
         let mut a = w.hatch(Mind::cast(g, 20), 85.0, 96.5, 0.0);
         a.settle_on(&w.place);
@@ -1015,6 +1090,39 @@ mod tests {
         assert!((0.05..0.95).contains(&useful) && left < 0.01 * served, "gut {useful}, left {left} of {served}");
         // Eaten down to nothing, it has fed less than was served, and more than one pass would give.
         assert!(got < useful / (1.0 - EGESTED * (1.0 - useful)) * served * 1.01 && got > useful * served, "{got} of {served} with a gut of {useful}");
+    }
+
+    #[test]
+    fn a_coat_opens_to_the_right_grip_and_leaks_to_a_wrong_one() {
+        let gained = |lock: f64| {
+            let mut w = World::new(1, 0, Rules::default());
+            w.place.food[0].fill(0.3);
+            w.place.locks = [lock; COATS];
+            let mut a = w.hatch(Mind::cast(Genome::founder(), 20), 85.0, 96.5, 5.0);
+            a.action = FEED;
+            w.cover(&mut a);
+            w.agents.push(a);
+            w.graze(0, 1.0);
+            w.agents[0].energy - 5.0
+        };
+        let (right, near, wrong) = (gained(0.0), gained(1.0 / 6.0), gained(0.5));
+        assert!(right > 1.5 * near && near > 1.5 * wrong && wrong > 0.0, "{right} {near} {wrong}");
+    }
+
+    /// The point of coats: whoever was born with a grip for each of them has to be wrong before long.
+    #[test]
+    fn locks_outlast_a_life_but_not_a_line_of_descent() {
+        let mut place = Place::new(4);
+        let (mut changes, ticks) = (0, 12_000);
+        let mut before = place.locks;
+        for _ in 0..ticks {
+            place.step(1.0);
+            changes += (0..COATS).filter(|&k| place.locks[k] != before[k]).count();
+            before = place.locks;
+        }
+        let each = ticks as f64 * COATS as f64 / changes as f64;
+        assert!((900.0..2500.0).contains(&each), "every {each} ticks");
+        assert!((0..COATS).all(|k| place.coat.iter().filter(|&&c| c as usize == k).count() > W * H / 40), "a coat is missing");
     }
 
     #[test]
@@ -1044,14 +1152,14 @@ mod tests {
     #[test]
     fn who_holds_on_neither_travels_nor_turns() {
         let moved = |root: f64| {
-            let mut g = Genome { acts: vec![Act { id: 1, go: 1.0, turn: 0.5, feed: 0.0, bite: 0.0 }], ..Genome::founder() };
+            let mut g = Genome { acts: vec![Act { id: 1, go: 1.0, turn: 0.5, feed: 0.0, bite: 0.0, grip: 0.0 }], ..Genome::founder() };
             g.t[ROOT] = root;
             let mut w = World::new(1, 0, Rules::default());
             let a = w.hatch(Mind::cast(g, 10), 85.0, 96.5, 1.0);
             w.agents.push(a);
             w.act(0);
             let a = &w.agents[0];
-            (ring(a.x - a.px, W).hypot(ring(a.y - a.py, H)), wrap_angle(a.heading - a.ph).abs())
+            (length(ring(a.x - a.px, W), ring(a.y - a.py, H)), wrap_angle(a.heading - a.ph).abs())
         };
         let (free, held) = (moved(0.0), moved(1.0));
         assert!(free.0 > 0.2 && free.1 > 0.2, "{free:?}");

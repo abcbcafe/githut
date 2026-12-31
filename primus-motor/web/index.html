@@ -51,8 +51,9 @@
     <canvas class="chart" id="cN"></canvas>
     <p id="next"></p>
     <h3>Next action</h3>
+    <p id="here"></p>
     <div id="acts"></div>
-    <p class="note">Bars are the probability of each action. The number is what the agent expects to learn from it, in nats. Which actions there are is up to its genes.</p>
+    <p class="note">Bars are the probability of each action. The number is how much more free energy it expects after it than after the best one, in nats. Which actions there are, and with which grips it can feed, is up to its genes.</p>
     <h3>Senses <span id="sensed"></span></h3>
     <ul id="senses"></ul>
     <h3 id="since">Changed since the first cell</h3>
@@ -74,7 +75,7 @@
     <label class="row" for="mutate"><span>Mutation</span><input id="mutate" type="range" min="0" max="4" step="0.1" value="1"><output id="mutv">1.0</output></label>
     <label class="tick" for="grow"><input id="grow" type="checkbox" checked><span>Minds may grow</span></label>
     <label class="tick" for="breed"><input id="breed" type="checkbox" checked><span>Bodies may breed</span></label>
-    <p class="note">Curiosity 1 is the theory. Anything less is an ablation: agents stop valuing what they could learn.</p>
+    <p class="note">Curiosity is how much a mind values finding out what its actions do for its body. Below 1 it counts for less than the theory says, and at 0 for nothing.</p>
     <form id="fresh"><label for="from">Start from</label><select id="from"><option value="shapes">evolved kinds in random shapes</option><option value="evolved">evolved kinds as they are</option><option value="first">the first cells</option></select><label for="seed">Seed</label><input id="seed" inputmode="numeric" value="7" autocomplete="off"><button class="main">New world</button></form>
   </section>
 </aside>
@@ -91,9 +92,10 @@
   <p>Slim bodies swim with a tail and wide ones with cilia. Bodies with feet hold on to the ground, and neither travel nor turn much. A cord joins young that stay attached to their mother; the two share energy. Stalks with a coloured tip smell what has that colour. Dark spots see other bodies, yellow ones light, plain hairs feel rock, warmth or current. The mouth has the colour of what the gut digests best. Jaws bite, spines hurt whoever bites, a thick skin is armour, and green granules live on light.</p>
   <h3>The world</h3>
   <p><b>Algae</b>, green, grow in shallow water by daylight, which travels around the world once a day and favours north and south in turn. <b>Mats</b>, blue, grow around warm vents in the deep. Vents fade in time, while others open beside them. <b>Detritus</b>, brown, is what the dead and the wasteful leave behind; the current carries it, and leaves need it. Now and then a newborn stays behind as a dormant spore, so that a kind that has died out can come back. <b>Reefs</b> stop bodies, scent and current.</p>
+  <p>All of that food has a <b>grain</b>, and a mouth gets four times as much when its grip runs along it. There are six kinds of ground, each with its own grain, which now and then turns. You can see the grain. They cannot: they sense only which kind of ground they are on, so each has to try its grips, remember which one worked where, and come to doubt it again. Genes supply the grips but cannot keep up with the changes.</p>
   <p>Bodies are food as well, to anyone but their closest kin. Flesh is chemically close to detritus, so scavengers are halfway to being hunters: all they lack is a bite. A button under the population chart follows a hunter when there is one.</p>
   <h3>What to try</h3>
-  <p>Start from the first cells, which come in five kinds (a grazing drop, a vent worm, a rooted star, a scavenging bell and a hunting dart), and let it run at full speed for a few days of its time. Build a reef that cuts a population in two. Open a vent. Settle one of the first cells among evolved kinds. Set curiosity or mutation to 0.</p>
+  <p>Start from the first cells, which come in five kinds (a grazing drop, a vent worm, a rooted star, a scavenging bell and a hunting dart), and let it run at full speed for a few days of its time. Build a reef that cuts a population in two. Open a vent. Settle one of the first cells among evolved kinds, or one that perceives and learns but acts by dice, and see which lasts. Follow a grazer while the grain turns under it, and watch how well it gets its food open. Forbid minds to grow, which costs them dearly, or set curiosity to 0, which costs them nothing I could measure: hunger makes them try things as it is.</p>
   <form method="dialog"><button class="main">Watch</button></form>
 </dialog>
 <!-- app.js -->

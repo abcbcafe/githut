@@ -21,7 +21,7 @@ pub const BINS: usize = 8;
 const FAR: f32 = 10.0;
 /// How fast bare vent ground grows over, per tick. At twice this the few vents yielded as much as all
 /// the open water, and after 50,000 ticks they fed half to nine tenths of every world.
-const MAT_GROWTH: f32 = 0.0035;
+const MAT_GROWTH: f32 = 0.0044;
 const VENTS: usize = 8;
 const TURN: f64 = std::f64::consts::TAU;
 
@@ -454,7 +454,7 @@ impl Place {
             // Algae grow from algae, and a few always blow in. In the dark they waste away.
             let a = *algae;
             let sun = sun * (1.0 - 0.8 * canopy.min(1.0));
-            let d = k * sun * (0.016 * a + 0.0009 * room) * (1.0 - a / room.max(0.02)).max(-1.0);
+            let d = k * sun * (0.024 * a + 0.00135 * room) * (1.0 - a / room.max(0.02)).max(-1.0);
             let lost = 0.00025 * a;
             *algae = (a + d - lost).max(0.0);
             // Mats live on what the vents bring up, day and night.

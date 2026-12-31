@@ -25,7 +25,7 @@ To build it yourself on Arch:
 ```sh
 sudo pacman -S --needed rustup && rustup default stable
 ./build.sh                                   # writes dist/index.html
-cargo test --release                         # 32 tests, about 15 seconds
+cargo test --release                         # 35 tests, about 15 seconds
 cargo run --release --bin lab -- controls 1500
 ```
 
@@ -95,7 +95,6 @@ exchanged between related bodies that are close together:
   written anywhere; each mind has to find out. One gene for a turn gives a turn to either side.
 - **Enzymes.** Each digests what lies near it on a chemistry wheel. Narrow ones do it better, and all
   share one gut.
-
 - **Shoots.** Each is one order of branching in the body plan: how many arms, how long, how thick, at
   what angle, how curled. The first grows from the middle. One arm makes a drop, a rod, a worm, a
   crescent, a ring or a spiral, depending on thickness and curl. Two are mirror images and make a
@@ -109,8 +108,9 @@ priors of the mind (how readily it grows, how hungry it expects to be, how decis
 for stripes, which nothing in the world responds to.
 
 The wheel ties it together. Foods, flesh, scents, receptors and enzymes all have a place on it, so
-anything can evolve to smell or eat anything, including its neighbours. On screen it is the colour
-wheel.
+anything can evolve to smell or eat anything, including its neighbours. Skins differ in colour and
+smell, but what bodies store has the same place on the wheel in all of them, close to detritus. On
+screen it is the colour wheel.
 
 ## What a shape does
 
@@ -134,13 +134,12 @@ worlds, without breeding (`lab bodies 1500`). Lifetimes in ticks, compared with 
 
 | | worm | ring | spiral | pinwheel | bell | star | feathered star |
 |---|---|---|---|---|---|---|---|
-| grazers (drop: 788) | -8 ± 31 | +20 ± 30 | +6 ± 31 | +36 ± 37 | -50 ± 32 | -13 ± 31 | +29 ± 28 |
-| vent-dwellers (drop: 450) | +25 ± 23 | +46 ± 21 | +32 ± 23 | -8 ± 22 | -7 ± 19 | +34 ± 16 | +31 ± 18 |
+| grazers (drop: 993) | -17 ± 30 | -1 ± 29 | -8 ± 23 | -22 ± 28 | -66 ± 24 | -61 ± 34 | -48 ± 27 |
+| vent-dwellers (drop: 672) | +8 ± 28 | +29 ± 32 | -12 ± 23 | +21 ± 27 | -17 ± 27 | -14 ± 33 | -15 ± 30 |
 
-Not much, then. The two largest differences are about two standard errors, and among fourteen
-comparisons one of that size is to be expected by luck. What a wide body gains in ground it loses in
-speed. That is why so many shapes can live side by side, and it also means that most of the variety
-you see is not adaptation.
+Not much, then. Bells may do a little worse as grazers; the other differences are within two standard
+errors. What a wide body gains in ground it loses in speed. That is why so many shapes can live side by
+side, and it also means that most of the variety you see is not adaptation.
 
 Two earlier versions were less even. Drag had an upper limit, and evolution grew bodies wide enough
 to be past it, where more width was free. And long bodies turned like rigid rods, which made the worm
@@ -158,10 +157,10 @@ and current, and small bodies fit through gaps that large ones do not.
 
 Life starts five times: a drop that grazes in the shallows, a worm that lives on mats at the vents, a
 star that holds on to the ground and lives on light and algae, a loose bell that eats detritus and
-algae, and a finned dart with jaws, whose gut takes algae and the green flesh of the stars. They know
-equally little. In earlier versions life started only in the shallows, and no species came to live mainly on
-mats in runs of up to 60,000 ticks. Vents also used to open anywhere. Then the first closures killed
-off the vent-dwellers in most worlds, because nobody could cross the empty deep to the next one.
+algae, and a finned dart with jaws that lives on other bodies. They know equally little. In earlier
+versions life started only in the shallows, and no species came to live mainly on mats in runs of up to
+60,000 ticks. Vents also used to open anywhere. Then the first closures killed off the vent-dwellers in
+most worlds, because nobody could cross the empty deep to the next one.
 
 One newborn in ten stays behind as a dormant spore, in a store with room for 96, and one spore hatches
 every 150 ticks. A new spore takes the place of the one most like it.
@@ -169,47 +168,113 @@ every 150 ticks. A new spore takes the place of the one most like it.
 ## Does evolution do any work?
 
 Four worlds ran for 50,000 ticks (56 of their days) from the five kinds of founder
-(`lab evolve 50000`). They mostly held 3 to 6 species of more than three members at a time, at most 9.
+(`lab evolve 50000`). They held 1 to 16 species of more than three members at a time, usually about 6.
 The starting organisms of the page come from these runs.
 
-- **Different ways of life.** At the end two worlds had vent-dwellers that got 96% or more of their
-  energy from mats, beside grazers; one of them also had scavengers. The third belonged to one lineage
-  that ate detritus and algae. In the fourth, small groups of light-eaters and of scavengers had just
-  come through a crash from 205 organisms to 21.
 - **Better, not just different.** 20 evolved and 20 founding spores, equally ignorant, were put into
   each of 16 worlds that none of their ancestors had seen, breeding true (`lab garden 3000`). After
-  750 ticks there were 56 against 14, after 3,000 ticks 89 against 5.
+  750 ticks there were 22 against 16, after 3,000 ticks 139 against 7.
 - **Selection or drift?** Each world had a shadow population with the same births and deaths, dealt
-  out at random. In all four worlds the living had shorter pauses between broods, a lower mutation rate, a
-  higher energy level they expect to have, a narrower range of comfortable warmth, fewer enzymes, a
-  better gut for algae and a worse one for mats, and slimmer bodies than their shadow. That is 8 of 39
-  traits, where luck alone would give about 5.
-- **What did not evolve.** Flesh was never more than 4% of a world's diet at any checkpoint, although
-  one founder has jaws and a gut for flesh from the start. 10 to 25% of deaths involve a bite, but no
-  lineage lives by hunting.
+  out at random. In all four worlds the living had a higher energy level they expect to have and were
+  stricter about it, made new cells less readily, preferred warmer water, and had fewer enzymes, fewer
+  spines and slimmer bodies than their shadow. That is 7 of 40 traits, where luck alone would give
+  about 5. So most of this could be luck.
+
+## How hunters came to evolve
+
+Until this version no lineage lived by hunting, although one founder had jaws. Flesh was never more
+than 4% of a world's diet. There were five obstacles:
+
+1. **Hunters could not digest their prey.** The inside of a body was as varied as its skin. A scripted
+   hunter landed 15 bites in 100 ticks, took 30 units of energy and could keep 0.4 of them. Now all
+   bodies store the same thing.
+2. **Hunters starved between meals.** Even a scripted hunter could not keep its numbers up. A starving
+   body now burns up to half as much as a full one, as fasting
+   [spiders](https://agris.fao.org/search/en/records/65df413263b8185d9cabb8c4) and
+   [snakes](https://www.nature.com/news/2007/070813/full/news070813-8.html) do, and algae grow 1.5
+   times faster. Together that took scripted hunters from 3.7 to 11.6 per world.
+3. **They ate their own young, and could not tell what was in front of them.** Teeth now spare close
+   relatives, as those of some [predatory nematodes](https://www.mpg.de/13290273/peptide-cannibalism)
+   do, and a body at the mouth can be tasted.
+4. **There was no way there.** Selection removed every bite: in the neutral shadow 18 to 52% of bodies
+   could bite hard, among the living 0 to 8%. A bite is no use without a gut for flesh, and such a gut
+   is no use without a bite. Now flesh lies close to detritus on the wheel, so scavengers have half a gut
+   for it. Among 16 scavengers with their young, 12.1 ± 1.0 were alive after 1,200 ticks if they bit
+   while they fed, against 4.9 ± 0.9 if they did not. With flesh further away it was 6.8 ± 0.7 against
+   6.1 ± 0.7. That scavenging came first has also been proposed for real animals
+   ([Gehling and Droser](https://astrobiology.nasa.gov/news/ediacaran-scavenging-as-a-prelude-to-predation/)).
+5. **Nothing new could be tried.** Senses, enzymes and shoots could be invented, but actions could only
+   be copied and lost. Now they can be invented too.
+
+*With a hunter among the founders* they last. Second half of 50,000 ticks, four worlds per row. A hunter
+is a body that got more than half of all its energy from flesh:
+
+| | flesh in the diet, mean of the second half | highest at any time | three or more hunters alive |
+|---|---|---|---|
+| before | 0% | 4% | not counted |
+| now | 11% | 41% | at 40% of checkpoints |
+| now, four unused worlds | 13% | 28% | at 80% of checkpoints |
+
+In one unused world a family of species lived on 45 to 69% flesh from tick 27,500 to tick 47,500.
+
+*Without a hunter among the founders* (`lab evolve 60000 out 0 peaceful`) biting begins by itself, but
+full hunters are rare. In eight worlds, the most that a species of five or more got from flesh was 4, 31,
+5, 13, 3, 24, 40 and 13%. With flesh still far from detritus on the wheel it was 1 or 2%
+within 30,000 ticks. These are scavengers that bite whoever comes near. Single bodies lived mainly on
+flesh, never more than three at a time. One line did go all the way. That was in an earlier run of four
+worlds, with slightly poorer light and vents (a gain of 0.076 instead of 0.08, a growth of 0.0035
+instead of 0.0044):
+
+| tick | flesh | detritus | algae | light | hardest bite | jaws |
+|---|---|---|---|---|---|---|
+| 39,000 | 13% | 56% | 14% | 16% | 0.5 | 0.32 |
+| 45,000 | 19% | 62% | 8% | 11% | 0.8 | 0.40 |
+| 48,000 | 25% | 63% | 4% | 8% | 1.0 | 0.32 |
+| 51,000 | 35% | 55% | 0% | 10% | 0.8 | 0.21 |
+| 60,000 | 51% | 27% | 1% | 21% | 1.0 | 0.47 |
+
+Each row is a species of 8 to 24 bodies, descended from the row above. The founders bit at 0 and had
+jaws of 0.1.
+
+What did not work: stronger bites, eating the whole carcass and a common smell of flesh made little
+difference. Making flesh a little digestible for every gut did not make grazers hunt either. With food
+under the body, biting cost them more than it brought in (4.7 of 16 left without a bite, 2.6 with one).
+
+What to hold against it:
+
+- Most hunters are not pure. Many lineages settle at 40 to 55% flesh and take the rest as detritus,
+  some of it probably what they left of their prey.
+- Hunters are few and come and go. A rule of thumb in ecology is that about a tenth of the energy at
+  [one level reaches the next](https://education.nationalgeographic.org/resource/energy-flow-and-10-percent-rule/),
+  so they could hardly be much more than that.
+- They make life more violent. 42 to 64% of deaths in the eight worlds followed a bite, against 10 to 25%
+  before.
+- One of the four worlds never recovered from a crash. It held 20 to 35 organisms for the last 12,500
+  ticks.
 
 ## Keeping several ways of life
 
 Two earlier sets of rules each ended with one food feeding most of the world. The diet over the second
 half of 50,000 ticks, mean of four worlds:
 
-| | algae | detritus | mats | light |
-|---|---|---|---|---|
-| first rules | 31% | 25% | 6% | 37% |
-| second rules | 16% | 4% | 67% | 11% |
-| present rules | 49% | 19% | 15% | 17% |
-| present rules, four other worlds | 48% | 12% | 19% | 21% |
+| | algae | detritus | mats | light | flesh |
+|---|---|---|---|---|---|
+| first rules | 31% | 25% | 6% | 37% | 1% |
+| second rules | 16% | 4% | 67% | 11% | 1% |
+| third rules, before hunters | 49% | 19% | 15% | 17% | 0% |
+| present rules | 20% | 27% | 27% | 16% | 11% |
+| present rules, four other worlds 48% | 21% | 8% | 10% | 13% |
 
-The last row matters most. I chose the present rules by looking at the first 30,000 ticks of the same
-four worlds as in the row above it, but not at the other four.
+The last row matters most. I chose the present rules by looking at the same four worlds as in the row
+above it, but not at the other four. With hunters came faster algae, and at first light and the vents
+fell behind (6% and 9%). Mats grow a quarter faster than under the third rules for that reason.
 
 What was wrong:
 
 - **Scraps were worth too much.** What a gut could not use came back as detritus at full value. The
   same meal could be eaten over and over, and a bad gut cost nothing. When evolved kinds from several
   worlds met, detritus made up 65% of all meals. A quarter of the scraps is lost now.
-- **Light had almost no limit.** It pays more now but needs more fertiliser, so light-eaters compete
-  with each other.
+- **Light had almost no limit.** It needs more fertiliser now, so light-eaters compete with each other.
 - **What died out stayed out.** The store of spores was overwritten at random, by whoever was common.
   In one world mats stood uneaten for 22,500 ticks. Now a new spore replaces the one most like it, and
   the store starts with equal numbers of every kind. Ecologists discuss seed banks as one way for species
@@ -221,13 +286,9 @@ What was wrong:
 The last two only work together. With the full store alone vent-dwellers still climbed, to 33 to 60%
 after 30,000 ticks. With poorer vents alone the vents emptied in all four worlds.
 
-What is still lopsided:
-
-- Algae feed about half of life, and up to 79% at single checkpoints.
-- The vents are fragile. Of the eight worlds three had vent specialists at the end. In one the mats
-  hardly fed anybody through the whole second half.
-- There are fewer organisms: 67 instead of 96 in the short test below, because there is less to eat.
-- Populations still boom and crash.
+What is still lopsided: these are means, and single worlds differ a lot. In the four unused worlds algae fed about half
+of life again and the vents only 8%. In one of the tuned worlds mats made up 60% of the diet.
+Populations still boom and crash.
 
 `lab balance` is the short test: evolved kinds from several worlds meet for 8,000 ticks. It is quick,
 but it misled me. It rated the second rules best, and in the long run those did worst.
@@ -259,7 +320,7 @@ rooted stars their fresh fertiliser, so light is worth more and they breed when 
 My first explanation was that long arms worked like windmills, bringing in more ground than travelling
 does. Counted over more than about ten ticks they do not, and the change to the physics that followed
 from it is gone. `lab motion` keeps an eye on it now: with breeding, over 3,000 ticks, evolved bodies
-circle in about 2% of all windows and no common species does so a third of the time.
+circle in 3 to 4% of all windows and no common species does so a third of the time.
 
 ## Is growth really unlimited?
 
@@ -272,13 +333,13 @@ many cells as there are causes (`lab ceiling`):
 |---|---|---|---|---|---|---|
 | cells | 10 | 30 | 100 | 300 | 1024 | 3026 |
 
-*In the simulated world growth slows but does not stop.* Four agents that cannot starve went from 4-15
-cells at tick 250 to 181-228 at tick 16,000 and 209-377 at tick 32,000 (`lab growth 32000`). Their
-free energy fell from 22-24 nats per tick to 17-18 and stayed there. Two ended with three levels, one
-with two and one with a single level.
+*In the simulated world growth slows but does not stop.* Four agents that cannot starve went from 8-18
+cells at tick 250 to 120-183 at tick 16,000 and 268-333 at tick 32,000 (`lab growth 32000`). Their
+free energy fell from 22-24 nats per tick to 17-20 at tick 8,000 and was 18-19 at the end. Three ended
+with two levels and one with three.
 
-*Mortal bodies are limited by food.* The largest at any checkpoint of the long runs had 208 cells, and
-the median in a world was between 11 and 47. Beyond that, the limits are your computer's memory and time: a tick
+*Mortal bodies are limited by food.* The largest at any checkpoint of the long runs had 296 cells, and
+the median in a world was between 8 and 46. Beyond that, the limits are your computer's memory and time: a tick
 costs time in proportion to the number of organisms and, less steeply, of cells.
 
 ## Does the theory do any work?
@@ -288,26 +349,27 @@ world by world against the first row (`lab controls 1500`, and `lab controls 150
 
 | | founders: mean lifetime | loss | evolved: mean lifetime | loss |
 |---|---|---|---|---|
-| active inference | 788 ± 25 | | 879 ± 27 | |
-| no curiosity | 686 ± 28 | 102 ± 30 | 812 ± 26 | 66 ± 23 |
-| no growth | 442 ± 16 | 346 ± 29 | 572 ± 25 | 306 ± 24 |
-| random actions | 363 ± 19 | 425 ± 24 | 490 ± 22 | 389 ± 25 |
+| active inference | 993 ± 23 | | 938 ± 23 | |
+| no curiosity | 861 ± 24 | 132 ± 22 | 937 ± 16 | 1 ± 26 |
+| no growth | 720 ± 22 | 273 ± 25 | 885 ± 20 | 53 ± 28 |
+| random actions | 652 ± 25 | 341 ± 20 | 712 ± 25 | 226 ± 28 |
 
-With breeding and competition in one world, 12 against 12, random actors were down to 0.3 per world by
-tick 1,250 and gone at tick 2,500, when inferring agents averaged 40 (`lab rivals 2500`).
+With breeding and competition in one world, 12 against 12, random actors were down to 1 per world by
+tick 2,500, when inferring agents averaged 85 (`lab rivals 2500`).
 
 What to hold against these numbers:
 
-- **Curiosity pays, but not everywhere.** It is worth 102 of 788 ticks to the first cells and 66 of 879
-  to evolved spores. Under the previous rules, where scraps were worth more and light was easier to
-  live on, evolved spores gained nothing measurable from it. In a bare corridor with 150 steps of energy
-  it helps when food is near (158 of 160 survive against 130 without) and hurts when it is far (4
-  against 11): it also pays for learning things that do not feed you (`lab corridor`).
-- **Evolution replaces a little of the thinking.** Random actions cost evolved spores 44% of their
-  lives, and the first cells 54%.
+- **Thinking is worth less to evolved kinds than before hunters came.** Choosing actions by inference
+  still gives them 226 of 938 ticks. But curiosity now gives them nothing measurable, where it was
+  worth 66 ± 23 ticks under the third rules, and growth 53 instead of 306. Food is richer now and
+  starving takes longer, so there is less to gain from knowing more. The first cells still profit
+  from all three.
+- **Curiosity can hurt.** In a bare corridor with 150 steps of energy it helps when food is near (158 of
+  160 survive against 130 without) and hurts when it is far (4 against 11): it also pays for learning
+  things that do not feed you (`lab corridor`).
 - **Founders are poor navigators.** Hungry and on bare ground, they do not steer towards the smell of
-  food better than chance would. A ten-line scripted forager with the same senses survives in 184 of
-  192 cases, against 51 (`lab compass 1500`).
+  food better than chance would. A ten-line scripted forager with the same senses survives in 188 of
+  192 cases, against 74 (`lab compass 1500`).
 - **The world was tuned.** I changed food, vents, costs and the number of niches until thinking paid
   and more than one way of life lasted. Tuning used worlds 0 to 999, the same ones `evolve` starts
   from, and for the balance of foods worlds 10,500 to 10,507. Garden, controls, rivals and compass use
@@ -324,6 +386,9 @@ What to hold against these numbers:
   Mixing of genes stops at the same distance.
 - Births stop at 240 organisms, and in the page at as many as the machine can carry (80 at least).
   Dormant spores hatch when fewer than 20 are left, and one hatches every 150 ticks in any case.
+- A mind has no sense that tells kin from prey. It only finds that some bodies do not taste of
+  anything and cannot be bitten.
+- What a hunter leaves of its prey counts as detritus, also when it eats that itself.
 - Bodies are stiff as far as the world is concerned. The swimming waves and the beating bells are
   only drawn.
 - Rock pushes back at the cells, not at bare limbs, and pushes from two sides cancel. So the arms of a

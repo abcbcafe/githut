@@ -16,7 +16,7 @@ const CELL_YIELD: f64 = 0.1;
 const BURN: f64 = 0.006;
 const MOUTHFUL: f64 = 0.1;
 const BITE: f64 = 0.2;
-const LEAF_GAIN: f64 = 0.095;
+const LEAF_GAIN: f64 = 0.08;
 /// Leaves need what the dead leave behind: detritus used per unit of energy made, and the density
 /// at which they work at half speed.
 const FERTILISER: f64 = 0.5;
@@ -24,6 +24,13 @@ const HALF: f64 = 0.08;
 /// How much of a meal that the gut cannot use ends up as detritus. The rest is lost as heat. When all
 /// of it came back, scavengers could eat the same meal over and over, and a bad gut cost nothing.
 const EGESTED: f64 = 0.75;
+/// How much less a starving body burns than a full one. Hunters live from one rare meal to the next:
+/// this doubled the number of scripted hunters that a world could feed.
+const THRIFT: f64 = 0.5;
+/// How strongly a body in front of the mouth tastes, as a density of food.
+const MORSEL: f64 = 0.5;
+/// Teeth do not close on anyone genetically closer than this: mostly one's own young.
+const KIN: f64 = 0.35;
 /// Storage a body has before it has any cells to speak of.
 const YOLK: f64 = 12.0;
 /// How far a drifting body goes per unit of current.
@@ -72,6 +79,8 @@ pub struct Organs {
     /// Response of each sense to the scent bins and to the foods.
     receptors: Vec<[f32; BINS]>,
     tastes: Vec<[f64; 3]>,
+    /// Response of each sense of taste to reserves.
+    meat: Vec<f64>,
     /// Share of each food's energy this gut can use.
     pub diet: [f64; 3],
     pub upkeep: f64,
@@ -86,6 +95,7 @@ impl Organs {
         Organs {
             receptors: g.senses.iter().map(|s| receptor(s.tune, s.focus)).collect(),
             tastes: g.senses.iter().map(|s| CHEM.map(|c| match_(c, s.tune, s.focus))).collect(),
+            meat: g.senses.iter().map(|s| if s.kind == Kind::Taste { match_(MEAT, s.tune, s.focus) } else { 0.0 }).collect(),
             diet: CHEM.map(|c| g.digests(c)),
             upkeep: g.upkeep(),
             efforts: g.acts.iter().map(|a| frame * a.effort()).collect(),
@@ -150,6 +160,10 @@ impl Agent {
     }
     pub fn fraction(&self) -> f64 {
         self.energy / self.capacity()
+    }
+    /// Whether it has got most of its energy from other bodies so far, and more than a bite of it.
+    pub fn hunts(&self) -> bool {
+        self.meals[3] > 5.0 && self.meals[3] > 0.5 * self.meals.iter().sum::<f64>()
     }
     /// Radius of a round body with as many cells.
     pub fn radius(&self) -> f64 {
@@ -417,6 +431,7 @@ impl World {
 
     /// What one agent can feel, all of it relative to its own body.
     fn sense(&mut self, i: usize) -> Obs {
+        let prey = self.agents[i].organs.meat.iter().any(|&m| m > 0.01) && self.at_mouth(i).is_some();
         let a = &self.agents[i];
         let p = &self.place;
         let r = a.radius();
@@ -457,7 +472,8 @@ impl World {
             o.push(match s.kind {
                 Kind::Taste => {
                     // Felt intensity grows with the logarithm of density (Weber and Fechner).
-                    let density: f64 = (0..3).map(|k| a.organs.tastes[d][k] * under[k]).sum();
+                    let food: f64 = (0..3).map(|k| a.organs.tastes[d][k] * under[k]).sum();
+                    let density = food + if prey { MORSEL * a.organs.meat[d] } else { 0.0 };
                     (1.0 + density / 0.05).ln() / 21f64.ln()
                 }
                 Kind::Scent => {
@@ -589,25 +605,31 @@ impl World {
         self.place.litter(1, &a.ground, EGESTED * waste / a.ground.len() as f64);
     }
 
-    /// Take a piece out of the body in front of the mouth, whoever it is.
-    fn bite(&mut self, i: usize, effort: f64) {
+    /// The body in front of the mouth, unless it is close kin.
+    fn at_mouth(&self, i: usize) -> Option<usize> {
         let a = &self.agents[i];
-        // The mouth is at the front of the body, and bites whatever part of another is there.
+        // The mouth is at the front of the body, and gets hold of whatever part of another is there.
         let (mx, my) = a.place_of(a.mind.form.nose + 0.3, 0.0);
-        let prey = (0..self.agents.len()).find(|&j| {
+        (0..self.agents.len()).find(|&j| {
             let b = &self.agents[j];
             let (dx, dy) = (ring(mx - b.x, W), ring(my - b.y, H));
             if j == i || a.kin_tied(b) || dx.hypot(dy) > b.mind.form.reach + 1.5 {
                 return false;
             }
             b.ground.iter().any(|&k| ring(mx - (k as usize % W) as f64 - 0.5, W).hypot(ring(my - (k as usize / W) as f64 - 0.5, H)) < 1.2)
-        });
-        let Some(j) = prey else { return };
+                && a.mind.genome.distance(&b.mind.genome) > KIN
+        })
+    }
+
+    /// Take a piece out of the body in front of the mouth.
+    fn bite(&mut self, i: usize, effort: f64) {
+        let Some(j) = self.at_mouth(i) else { return };
+        let a = &self.agents[i];
         let g = &a.mind.genome;
         let (jaw, shell, spine) = (g.t[JAW], self.agents[j].mind.genome.t[SHELL], self.agents[j].mind.genome.t[SPINE]);
         let through = (1.0 - shell * (1.0 - 0.5 * jaw)).max(0.05);
         let taken = (BITE * a.mass() * effort * (0.5 + 1.5 * jaw) * through).min(self.agents[j].energy);
-        let used = g.digests(self.agents[j].mind.genome.t[FLESH]);
+        let used = g.digests(MEAT);
         let b = &mut self.agents[j];
         b.energy -= taken;
         b.bitten += taken;
@@ -620,7 +642,7 @@ impl World {
         a.energy -= hurt;
         a.bitten += hurt;
         let (x, y) = (a.x, a.y);
-        self.place.drop_food(1, x, y, 1.0, (taken - eaten + hurt) / 4.0);
+        self.place.drop_food(1, x, y, 1.0, (EGESTED * (taken - eaten) + hurt) / 4.0);
     }
 
     /// Bodies are soft but they do not pass through each other. Whatever ground two of them share,
@@ -721,7 +743,8 @@ impl World {
             let g = &a.mind.genome;
             let chill = (sample(&self.place.warmth, a.x, a.y) - g.t[WARMTH]) / g.t[HARDY];
             let strain = 1.0 + (chill * chill).min(3.0);
-            let burn = if self.rules.immortal { 0.0 } else { strain * BURN * a.mass() * a.organs.efforts[a.action] + a.organs.upkeep };
+            let thrift = 1.0 - THRIFT * (1.0 - a.fraction()).clamp(0.0, 1.0);
+            let burn = if self.rules.immortal { 0.0 } else { strain * thrift * BURN * a.mass() * a.organs.efforts[a.action] + a.organs.upkeep };
             a.energy -= burn;
             self.tally.burned += burn;
             // The consequence of the action, as the body feels it.
@@ -897,17 +920,21 @@ mod tests {
         assert_eq!(w.species.iter().map(|s| s.count).sum::<usize>(), w.agents.len());
     }
 
+    /// Five thousand births take some 45,000 ticks. After twice as many, a third of the stores have
+    /// lost it.
     #[test]
     fn a_way_of_life_that_died_out_sleeps_on() {
-        let mut rng = Rng::new(4);
-        let mut bank = vec![Genome::vent_founder(); 3];
-        let mut g = Genome::founder();
-        for _ in 0..20_000 {
-            g = if rng.f() < 0.02 { Genome::founder() } else { g.bud(None, 1.0, &mut rng).genome };
-            bury(&mut bank, &g, &mut rng);
+        for seed in 0..8 {
+            let mut rng = Rng::new(seed);
+            let mut bank: Vec<Genome> = (0..BANK).map(|i| if i % 5 == 0 { Genome::vent_founder() } else { Genome::founder() }).collect();
+            let mut g = Genome::founder();
+            for _ in 0..5_000 {
+                g = if rng.f() < 0.02 { Genome::founder() } else { g.bud(None, 1.0, &mut rng).genome };
+                bury(&mut bank, &g, &mut rng);
+            }
+            let sleeping = bank.iter().filter(|b| b.digests(MAT) > 0.6).count();
+            assert!(bank.len() == BANK && sleeping > 9, "{sleeping} of {} live on mats", bank.len());
         }
-        let sleeping = bank.iter().filter(|b| b.digests(MAT) > 0.6).count();
-        assert!(bank.len() == BANK && sleeping > 0, "{sleeping} of {} live on mats", bank.len());
     }
 
     #[test]
@@ -915,6 +942,55 @@ mod tests {
         let w = World::new(1, 5, Rules::default());
         let mats = w.bank.iter().filter(|g| g.digests(MAT) > 0.6).count();
         assert!(w.bank.len() == BANK && mats == BANK / 5, "{mats} of {} live on mats", w.bank.len());
+    }
+
+    /// Two bodies at rest, the second one right in front of the first one's mouth.
+    fn face_to_face(hunter: Genome, prey: Genome) -> World {
+        let mut w = World::new(1, 0, Rules::default());
+        let mut a = w.hatch(Mind::cast(hunter, 20), 85.0, 96.5, 10.0);
+        a.heading = 0.0;
+        let front = a.mind.form.nose + 1.5;
+        let mut b = w.hatch(Mind::cast(prey, 20), 85.0 + front, 96.5, 20.0);
+        for x in [&mut a, &mut b] {
+            w.cover(x);
+        }
+        w.agents.extend([a, b]);
+        w
+    }
+
+    #[test]
+    fn flesh_feeds_a_hunter_whatever_its_colour_and_a_grazer_hardly() {
+        for flesh in [0.1, 0.4, 0.7, 0.9] {
+            let prey = || {
+                let mut g = Genome::vent_founder();
+                g.t[FLESH] = flesh;
+                g
+            };
+            let gained = |g: Genome| {
+                let mut w = face_to_face(g, prey());
+                w.bite(0, 1.0);
+                (w.agents[0].energy - 10.0, 20.0 - w.agents[1].energy)
+            };
+            let (hunter, lost) = gained(Genome::hunter_founder());
+            assert!(lost > 1.0 && hunter > 0.6 * lost, "flesh {flesh}: gained {hunter} of {lost}");
+            let (grazer, lost) = gained(Genome::founder());
+            assert!(lost > 0.0 && grazer < 0.05 * lost, "flesh {flesh}: gained {grazer} of {lost}");
+        }
+    }
+
+    #[test]
+    fn a_hunter_tastes_what_is_at_its_mouth_and_spares_its_own_kind() {
+        let hunter = Genome::hunter_founder();
+        let taste = |other: Genome| {
+            let mut w = face_to_face(hunter.clone(), other);
+            w.place.food.iter_mut().for_each(|f| f.fill(0.0));
+            let felt = w.sense(0)[0];
+            w.bite(0, 1.0);
+            (felt, w.agents[1].bitten)
+        };
+        let (prey, child) = (taste(Genome::founder()), taste(hunter.clone()));
+        assert!(prey.0 > 0.5 && prey.1 > 0.0, "{prey:?}");
+        assert!(child.0 < 0.2 && child.1 == 0.0, "{child:?}");
     }
 
     #[test]

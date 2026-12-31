@@ -476,7 +476,7 @@ function reading(f) {
   if (bodies_.length) out.other = heading(bodies_);
   return out;
 }
-const substance = at => { const [name, x] = [...FOOD, ['flesh', .86]].reduce((b, c) => Math.abs(near(c[1] - at, 1)) < Math.abs(near(b[1] - at, 1)) ? c : b); return Math.abs(near(x - at, 1)) < .11 ? name : 'something unknown'; };
+const substance = at => { const [name, x] = [...FOOD, ['flesh', .12]].reduce((b, c) => Math.abs(near(c[1] - at, 1)) < Math.abs(near(b[1] - at, 1)) ? c : b); return Math.abs(near(x - at, 1)) < .11 ? name : 'something unknown'; };
 /* What one cell expects to sense, drawn in the body's own frame. */
 function cellGlyph(g, x, y, r, e, heading, alpha, flip) {
   const mark = flip ? tone.sheet : tone.ink;
@@ -635,7 +635,10 @@ function portrait(c, s) {
 /* The nearest ancestor that has a lane of its own. */
 const stem = (s, shown) => { let p = kin.get(s.parent); for (let i = 0; p && i < 99; i++) { if (shown.has(p.id)) return p; p = kin.get(p.parent); } return null; };
 const diet = m => { const [v, i] = m.map((v, i) => [v, i]).sort((a, b) => b[0] - a[0])[0], n = MEALS[i]; return v < .1 ? 'nothing yet' : v > .75 ? n : `${n} and ${MEALS[m.map((v, i) => [v, i]).sort((a, b) => b[0] - a[0])[1][1]]}`; };
+/* The commonest species that lives mainly on flesh, if any. */
+const hunters = () => [...kin.values()].filter(s => s.count && s.meals[3] > .5 && view.at.has(s.largest)).sort((a, b) => b.count - a.count)[0];
 function tree() {
+  $('hunter').hidden = !hunters();
   const all = [...kin.values()], alive = all.filter(s => s.count).sort((a, b) => b.count - a.count || b.peak - a.peak).slice(0, LANES - 2);
   /* Extinct ones are worth a lane when something living came from them. */
   const old = new Map();
@@ -769,6 +772,7 @@ function choose(id) {
   inspect(); panel(true); $('panel').scrollTop = 0;
 }
 $('close').onclick = () => choose(null);
+$('hunter').onclick = () => { const s = hunters(); if (s) { choose(s.largest); cam.ts = Math.max(cam.ts > INSIDE ? home() : cam.ts, home()); } };
 $('big').onclick = () => {
   let best = null, size = 0;
   for (let i = 0; i < view.n; i++) { const o = i * AGENT; if (view.agents[o + A.size] > size) { size = view.agents[o + A.size]; best = view.agents[o]; } }

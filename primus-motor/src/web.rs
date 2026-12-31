@@ -293,7 +293,7 @@ pub extern "C" fn pm_inspect(id: u32) -> u32 {
         *genome = m.genome.encode();
         genome.extend(a.meals.map(|m| m as f32));
         genome.extend(CHEM.map(|c| m.genome.digests(c) as f32));
-        genome.extend([m.genome.digests(m.genome.t[FLESH]) as f32, m.genome.upkeep() as f32]);
+        genome.extend([m.genome.digests(MEAT) as f32, m.genome.upkeep() as f32]);
         detail.clear();
         detail.extend([
             a.percept.free_energy as f32,

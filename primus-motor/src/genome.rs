@@ -14,6 +14,12 @@ pub const ALGAE: f64 = 0.36;
 pub const DETRITUS: f64 = 0.17;
 pub const MAT: f64 = 0.57;
 pub const CHEM: [f64; 3] = [ALGAE, DETRITUS, MAT];
+/// What every body stores its energy as, whatever its skin smells of. Flesh used to be as varied
+/// inside as outside, and then a hunter could digest only the few neighbours its gut happened to match.
+/// It lies close to detritus, which is mostly dead bodies: a gut for carrion is half a gut for flesh.
+/// So a scavenger's first clumsy bite already pays. Further away it did not, and selection removed
+/// every bite before a gut for flesh could follow.
+pub const MEAT: f64 = 0.12;
 
 /// Shortest way round the wheel.
 pub fn apart(a: f64, b: f64) -> f64 {
@@ -31,7 +37,7 @@ pub fn match_(x: f64, at: f64, breadth: f64) -> f64 {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
 pub enum Kind {
-    /// Food of the tuned chemistry under the body.
+    /// Food of the tuned chemistry under the body, or a body within reach of the mouth.
     Taste,
     /// Slope of the tuned scent along `angle`.
     Scent,
@@ -320,29 +326,30 @@ impl Genome {
         g
     }
 
-    /// A finned dart with jaws, whose gut takes algae and the green flesh of rosettes alike. A
-    /// pure hunter starves before it has learned what biting is good for; this one can live on
-    /// algae in the meantime.
-    pub fn biter_founder() -> Self {
+    /// A finned dart with jaws that lives on other bodies. It has only the senses a hunter needs: with
+    /// fewer to tell apart there are fewer situations to learn, and it has to learn before it starves.
+    pub fn hunter_founder() -> Self {
         let mut g = Genome::founder();
-        for s in g.senses.iter_mut().filter(|s| s.tune == ALGAE && s.kind != Kind::Taste) {
-            (s.tune, s.focus) = (0.40, 0.09);
-        }
+        g.senses.retain(|s| matches!(s.kind, Kind::Taste | Kind::Body | Kind::Gut));
+        g.senses[0].tune = MEAT;
+        g.acts.retain(|a| a.feed < 0.5);
         g.acts.push(Act { id: 6, go: 1.2, turn: 0.0, feed: 0.0, bite: 1.0 });
-        g.enzymes = vec![Enzyme { id: 3, at: 0.40, breadth: 0.07, share: 1.0 }];
+        g.enzymes = vec![Enzyme { id: 3, at: MEAT, breadth: 0.06, share: 1.0 }];
         g.shoots = vec![
             Shoot { id: 5, fold: 1.0, from: 0.5, angle: 0.0, length: 1.8, girth: 0.25, curl: 0.0 },
             Shoot { id: 6, fold: 1.0, from: 0.2, angle: 0.9, length: 0.8, girth: 0.15, curl: 0.0 },
         ];
         g.t[FLESH] = 0.97;
         g.t[JAW] = 0.6;
+        g.t[MATURITY] = 8.0;
+        g.t[PAUSE] = 100.0;
         g
     }
 
     /// The first cells of five ways of life. The plate is seeded with them in turn; what they
     /// become is up to selection.
     pub fn founders() -> Vec<Self> {
-        vec![Genome::founder(), Genome::vent_founder(), Genome::leafy_founder(), Genome::drifter_founder(), Genome::biter_founder()]
+        vec![Genome::founder(), Genome::vent_founder(), Genome::leafy_founder(), Genome::drifter_founder(), Genome::hunter_founder()]
     }
 
     /// The same creature with a body plan, a texture and stripes drawn at random.
@@ -453,6 +460,9 @@ impl Genome {
                 a.turn = if a.turn > 0.0 { 0.0 } else { LEAST_TURN + rng.f() };
             }
         });
+        if rng.f() < 0.03 * k {
+            acts.push((Act::random(rng), None));
+        }
         let acts = self.both_sides(acts);
         restructure(&mut enzymes, 0.05 * k, 1, rng, |e, id, rng| {
             e.id = id;
@@ -623,8 +633,21 @@ impl Act {
         if self.turn > 0.0 {
             self.turn = (self.turn * (0.05 * k * rng.normal()).exp()).clamp(LEAST_TURN, 1.6);
         }
-        self.feed = (self.feed + 0.03 * k * rng.normal()).clamp(0.0, 1.0);
-        self.bite = (self.bite + 0.03 * k * rng.normal()).clamp(0.0, 1.0);
+        self.feed = (self.feed + 0.05 * k * rng.normal()).clamp(0.0, 1.0);
+        self.bite = (self.bite + 0.05 * k * rng.normal()).clamp(0.0, 1.0);
+    }
+
+    /// Something new to do, which may use the mouth to feed, to bite, for both or not at all.
+    fn random(rng: &mut Rng) -> Act {
+        let mut maybe = || if rng.f() < 0.5 { rng.f() } else { 0.0 };
+        let (feed, bite) = (maybe(), maybe());
+        Act {
+            id: name(rng),
+            go: 3.0 * rng.f(),
+            turn: if rng.f() < 0.5 { 0.0 } else { LEAST_TURN + rng.f() },
+            feed,
+            bite,
+        }
     }
 }
 
@@ -744,6 +767,22 @@ mod tests {
             let far = (0..200).filter(|_| a.distance(&a.bud(None, 1.0, &mut rng).genome) > crate::world::SPECIES).count();
             assert!(far < 10, "{far} of 200 young are strangers to their mother");
         }
+    }
+
+    #[test]
+    fn a_peaceful_line_can_come_to_bite() {
+        let mut rng = Rng::new(5);
+        let bites = |g: &Genome| g.acts.iter().any(|a| a.bite > 0.5);
+        let lines = (0..200).filter(|_| {
+            let mut g = Genome::drifter_founder();
+            assert!(!bites(&g));
+            (0..40).any(|_| {
+                g = g.bud(None, 1.0, &mut rng).genome;
+                bites(&g)
+            })
+        });
+        let n = lines.count();
+        assert!((10..150).contains(&n), "{n} of 200 lines within forty generations");
     }
 
     #[test]

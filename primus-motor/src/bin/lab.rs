@@ -3,7 +3,8 @@
 //!
 //! - `ecology`: how the ordinary world is doing, over time (`ecology 4000 2`: with only the third
 //!   kind of founder)
-//! - `evolve`: a long run that saves its genomes to the directory, next to a neutral shadow
+//! - `evolve`: a long run that saves its genomes to the directory, next to a neutral shadow.
+//!   `evolve 50000 out 4 peaceful` starts with world 4 and without the founding hunter
 //! - `drift <directory>`: the comparison with that shadow, from the last checkpoint
 //! - `garden`: those genomes (or the ark's) against the founders, in worlds new to both
 //! - `ark <directory>`: pack a cross-section of those genomes into `assets/ark.bin`
@@ -34,7 +35,10 @@ fn main() {
     let ticks = |default: u64| args.get(2).map_or(default, |s| s.parse().expect("ticks"));
     match what {
         "ecology" => ecology(ticks(4000), args.get(3).map(|s| s.parse().expect("which founder"))),
-        "evolve" => evolve(ticks(100_000), args.get(3).map_or("target/evolved", |s| s.as_str())),
+        "evolve" => {
+            let first = args.get(4).map_or(0, |s| s.parse().expect("number of the first world"));
+            evolve(ticks(100_000), args.get(3).map_or("target/evolved", |s| s.as_str()), first, args.get(5).is_some_and(|s| s == "peaceful"));
+        }
         "drift" => drift(args.get(2).map_or("target/evolved", |s| s.as_str())),
         "growth" => growth(ticks(60_000)),
         "garden" => garden(ticks(3000), args.get(3).map(|s| s.as_str())),
@@ -109,7 +113,7 @@ fn report(seed: u64, w: &World, speed: f64) -> String {
     let all = meals.iter().sum::<f64>().max(1e-9);
     let stock = |k: usize| w.place.food[k].iter().map(|&f| f as f64).sum::<f64>();
     format!(
-        "seed {seed} tick {:6} pop {:3} species {:2} cells {:3}/{:3} gen {:3} births {:5} starved {:5} eaten {:4} | senses {:4.1} acts {:3.1} gut {:3.1} | meals % algae {:2.0} detritus {:2.0} mats {:2.0} flesh {:2.0} light {:2.0} | stock {:5.0} {:5.0} {:5.0} | {:.0}/s",
+        "seed {seed} tick {:6} pop {:3} species {:2} cells {:3}/{:3} gen {:3} births {:5} starved {:5} eaten {:4} | senses {:4.1} acts {:3.1} gut {:3.1} | meals % algae {:2.0} detritus {:2.0} mats {:2.0} flesh {:2.0} light {:2.0} | stock {:5.0} {:5.0} {:5.0} | hunters {} | {:.0}/s",
         w.tick(),
         w.agents.len(),
         w.species.iter().filter(|s| s.count > 3).count(),
@@ -130,6 +134,7 @@ fn report(seed: u64, w: &World, speed: f64) -> String {
         stock(0),
         stock(1),
         stock(2),
+        w.agents.iter().filter(|a| a.hunts()).count(),
         speed
     )
 }
@@ -137,10 +142,15 @@ fn report(seed: u64, w: &World, speed: f64) -> String {
 /// Let four worlds run for a long time next to their neutral shadows: populations with the same
 /// births and deaths on the same ticks, but falling on anybody. What the living have and the
 /// shadows lack is adaptation; what both have is drift. The living genomes are kept in `out`.
-fn evolve(ticks: u64, out: &str) {
+fn evolve(ticks: u64, out: &str, first: u64, peaceful: bool) {
     std::fs::create_dir_all(out).expect("output directory");
-    parallel((0..4u64).collect(), |seed| {
-        let mut w = World::new(seed, 40, Rules::default());
+    let mut founders = Genome::founders();
+    if peaceful {
+        founders.retain(|g| g.acts.iter().all(|a| a.bite == 0.0));
+    }
+    parallel((0..4).collect(), |k| {
+        let seed = first + k;
+        let mut w = World::new(seed, 40, Rules { founders: founders.clone(), ..Rules::default() });
         let mut rng = Rng::new(seed ^ 0xD1CE);
         // The shadow has a birth, a death and a hatching whenever the world does, but which genome
         // it happens to is a throw of the dice.
@@ -176,10 +186,10 @@ fn evolve(ticks: u64, out: &str) {
                 for s in living.iter().take(6) {
                     log += &format!("    {}\n", portrait(s, &w));
                 }
-                std::fs::write(format!("{out}/log-{seed}.txt"), &log).expect("log");
+                std::fs::write(format!("{out}/log-{k}.txt"), &log).expect("log");
                 let bytes = |g: &mut dyn Iterator<Item = &Genome>| g.flat_map(|g| g.encode()).flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
-                std::fs::write(format!("{out}/genomes-{seed}.bin"), bytes(&mut w.agents.iter().map(|a| &a.mind.genome))).expect("genomes");
-                std::fs::write(format!("{out}/shadow-{seed}.bin"), bytes(&mut shadow.iter())).expect("shadow");
+                std::fs::write(format!("{out}/genomes-{k}.bin"), bytes(&mut w.agents.iter().map(|a| &a.mind.genome))).expect("genomes");
+                std::fs::write(format!("{out}/shadow-{k}.bin"), bytes(&mut shadow.iter())).expect("shadow");
             }
         }
     });
@@ -420,6 +430,7 @@ fn features(g: &Genome) -> Vec<(&'static str, f64)> {
         ("digests algae", g.digests(ALGAE)),
         ("digests detritus", g.digests(DETRITUS)),
         ("digests mats", g.digests(MAT)),
+        ("digests flesh", g.digests(MEAT)),
         ("fastest act", g.speed()),
         ("hardest bite", g.acts.iter().map(|a| a.bite).fold(0.0, f64::max)),
         ("feeds and goes", g.acts.iter().map(|a| a.feed * a.go.abs().min(1.5)).fold(0.0, f64::max)),

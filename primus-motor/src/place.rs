@@ -28,7 +28,7 @@ const VENTS: usize = 8;
 /// one grip, and once in this many ticks, on average, to another one from then on: rarely enough for
 /// one life to find out, too often for a line of descent to be born knowing.
 pub const COATS: usize = 6;
-const SAME: f64 = 1500.0;
+const SAME: f64 = 700.0;
 const TURN: f64 = std::f64::consts::TAU;
 
 pub fn wrap(v: f64, n: usize) -> f64 {

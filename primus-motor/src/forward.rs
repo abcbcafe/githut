@@ -24,6 +24,11 @@ pub struct Forward {
     pub n: f64,
     /// When this act was last used.
     pub seen: u32,
+    /// Variance of what the act does for the body: from one look to the next in the same cell, and
+    /// between what cells find and what this general model expects there.
+    pub within: f64,
+    between: f64,
+    looks: (f64, f64),
 }
 
 /// Four-lane length of a sensation with its constant input.
@@ -43,7 +48,9 @@ impl Forward {
         let mut m: Vec<f64> = (0..x * x).map(unit).collect();
         m[x * x - 1] = 0.0;
         let var = (0..x).map(|i| if i < d { 0.08 } else { 1e-4 }).collect();
-        let mut f = Forward { d, m, fast: vec![0.0; x * padded(d)], p: (0..x * x).map(unit).collect(), var, n: 0.0, seen: 0 };
+        let (fast, p) = (vec![0.0; x * padded(d)], (0..x * x).map(unit).collect());
+        // At first one's own experience somewhere counts as much as two looks' worth of generalities.
+        let mut f = Forward { d, m, fast, p, var, n: 0.0, seen: 0, within: 1e-4, between: 0.5e-4, looks: (8.0, 8.0) };
         f.transpose();
         f
     }
@@ -78,6 +85,7 @@ impl Forward {
             f.p[i * x + i] = f.p[i * x + i].max(0.02);
         }
         f.n = self.n.min(200.0);
+        (f.within, f.between, f.looks) = (self.within, self.between, (self.looks.0.min(50.0), self.looks.1.min(50.0)));
         f.seen = self.seen;
         f.transpose();
         f
@@ -119,6 +127,24 @@ impl Forward {
         let x: Vec<f64> = o[..self.d].iter().map(|&v| v as f64).chain([1.0]).collect();
         let known: f64 = self.p.chunks_exact(x.len()).zip(&x).map(|(row, a)| a * dot(row, &x)).sum();
         keep * known + (1.0 - keep) * dot(&x, &x)
+    }
+
+    /// Learn how much it matters where the act is done, from what it has just done in a cell: how far
+    /// off the general model was, and, if the cell had seen the act before, how far off and how often.
+    pub fn compare(&mut self, general: f64, local: Option<(f64, f64)>) {
+        const LOOKS: f64 = 200.0;
+        if let Some((error, n)) = local {
+            self.looks.0 = (self.looks.0 + 1.0).min(LOOKS);
+            self.within += (error * error / (1.0 + 1.0 / n) - self.within) / self.looks.0;
+        }
+        self.looks.1 = (self.looks.1 + 1.0).min(LOOKS);
+        self.between += (general * general - self.within - self.between) / self.looks.1;
+    }
+
+    /// How many looks in one cell the general model is worth there. Many, if the act does the same
+    /// everywhere; hardly any, if it all depends on the place.
+    pub fn strength(&self) -> f64 {
+        (self.within / self.between.max(0.02 * self.within)).clamp(0.05, 50.0)
     }
 
     /// Lose certainty, though not the beliefs themselves: move toward the uncertainty of the start.
@@ -176,6 +202,28 @@ mod tests {
         let flux = taught().predict(&[0.0, 1.0, 0.0], &mut p);
         assert!((p[1] - 0.7f32.cos()).abs() < 0.03 && (p[2] + 0.7f32.sin()).abs() < 0.03, "{p:?}");
         assert!((flux + 0.002).abs() < 2e-4);
+    }
+
+    #[test]
+    fn learns_whether_the_place_matters() {
+        // Two acts, ten places the general model cannot tell apart. One act brings the same everywhere.
+        let strength = |depends: f64| {
+            let mut rng = Rng::new(4);
+            let mut f = Forward::new(1);
+            let worth: Vec<f64> = (0..10).map(|_| 0.02 * depends * rng.normal()).collect();
+            let mut seen = [(0.0f64, 0.0f64); 10];
+            for _ in 0..400 {
+                let k = rng.below(10);
+                let flux = worth[k] + 0.005 * rng.normal();
+                let (mean, n) = seen[k];
+                f.compare(flux - f.flux(&[0.0]), (n > 0.0).then_some((flux - mean, n)));
+                f.learn(&vec![0.0], &vec![0.0], flux);
+                seen[k] = (mean + (flux - mean) / (n + 1.0), n + 1.0);
+            }
+            f.strength()
+        };
+        let (same, depends) = (strength(0.0), strength(1.0));
+        assert!(same > 10.0 && depends < 0.5, "{same} {depends}");
     }
 
     #[test]

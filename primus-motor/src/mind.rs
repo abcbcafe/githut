@@ -23,6 +23,7 @@ pub const SMELL_AHEAD: usize = 1;
 pub const SMELL_SIDE: usize = 2;
 pub const LIGHT: usize = 6;
 pub const GUT: usize = 7;
+pub const COAT: usize = 9;
 pub const REST: usize = 0;
 pub const FORWARD: usize = 1;
 pub const LEFT: usize = 2;
@@ -222,8 +223,8 @@ pub struct Row {
     pub seen: u32,
     /// Where the forward model says this would lead: a few likely cells. Refreshed now and then.
     pub guess: Vec<(usize, f64)>,
-    /// Information still to be gained here, and the evidence and the tick at which that was computed.
-    novelty: (f64, f64, u32),
+    /// Information still to be gained about where this leads, and the evidence it was computed from.
+    novelty: (f64, f64),
 }
 
 impl Row {
@@ -429,6 +430,8 @@ pub struct Prospect {
     pub future: f64,
     pub total: f64,
     pub p: f64,
+    /// The probability it would have if nothing were worth finding out.
+    pub sober: f64,
 }
 
 pub struct Mind {
@@ -451,6 +454,9 @@ pub struct Mind {
     /// Scratch: expected free energy per act and energy level.
     pub(crate) cost: Vec<Values>,
     pub prospects: Vec<Prospect>,
+    /// How much the last act owes to curiosity: 0 if it would have been as likely without, 1 if it would
+    /// not have been done.
+    pub whim: f64,
     pub popularity_total: f64,
     /// Which half of which cell the last observation fell to.
     half: Option<(usize, usize)>,
@@ -492,6 +498,7 @@ impl Mind {
             blurred: false,
             cost: Vec::new(),
             prospects: vec![Prospect::default(); acts],
+            whim: 0.0,
             popularity_total: 0.0,
             half: None,
             centres: Vec::new(),
@@ -744,6 +751,11 @@ impl Mind {
                 }
             }
             let keep = self.keep(self.cells[s].rows[u].seen);
+            if q > 0.5 {
+                let row = &self.cells[s].rows[u];
+                let (general, n) = (flux - self.forward[u].flux(self.centre_of(s)), row.flux_n * keep);
+                self.forward[u].compare(general, (n > 0.8).then_some((flux - row.flux, n)));
+            }
             let row = &mut self.cells[s].rows[u];
             row.flux_n *= keep;
             row.seen = self.now;
@@ -1123,28 +1135,20 @@ impl Mind {
     }
 
     /// How much of what was known at tick `seen` still counts.
-    fn keep(&self, seen: u32) -> f64 {
+    pub(crate) fn keep(&self, seen: u32) -> f64 {
         (-(self.now.saturating_sub(seen) as f64) / self.genome.t[MEMORY]).exp()
     }
 
-    /// Expected information gain about what the act does for the body in situations like this one: how
-    /// much one more try would tell the general model. It shrinks with every use of the act, wherever
-    /// that was, and grows back with time. The rows of single cells do not count: with tens of cells
-    /// there is always one where an act has hardly been tried, and such a curiosity is never satisfied.
-    pub fn flux_novelty(&self, s: usize, u: usize) -> f64 {
-        let forward = &self.forward[u];
-        0.5 * (1.0 + forward.doubt(self.centre_of(s), self.keep(forward.seen))).ln()
-    }
-
-    /// What trying an act here would teach: about what it does for the body and, as far as this mind
-    /// wonders, about where it leads. Recomputed once the row has learned something, or time has passed.
+    /// How much a mind that wonders (`WONDER`) would like to know where the act leads from here.
+    /// Recomputed once the row has learned something.
     pub(crate) fn novelty(&mut self, s: usize, u: usize) -> f64 {
         let (r, wonder) = (&self.cells[s].rows[u], self.genome.t[WONDER]);
+        if wonder <= 0.0 {
+            return 0.0;
+        }
         let stamp = 1.0 + r.n + r.guess.len() as f64 * 1e-3;
-        if (r.novelty.1 - stamp).abs() > 0.02 * stamp || self.now >= r.novelty.2 + 32 {
-            let leads = if wonder > 0.0 { wonder * self.row_novelty(s, u) } else { 0.0 };
-            let h = leads + self.flux_novelty(s, u);
-            self.cells[s].rows[u].novelty = (h, stamp, self.now);
+        if (r.novelty.1 - stamp).abs() > 0.02 * stamp {
+            self.cells[s].rows[u].novelty = (wonder * self.row_novelty(s, u), stamp);
         }
         self.cells[s].rows[u].novelty.0
     }
@@ -1157,8 +1161,30 @@ impl Mind {
         if self.blurred {
             return general;
         }
-        let n = r.flux_n * self.keep(r.seen);
-        (r.flux * n + 2.0 * general) / (n + 2.0)
+        let (n, k) = (r.flux_n * self.keep(r.seen), self.forward[u].strength());
+        (r.flux * n + k * general) / (n + k)
+    }
+
+    /// How unsure that estimate is, as a variance in units of the noise of a single look. It shrinks as
+    /// the act is used, here most of all, and grows back with time.
+    pub fn doubt(&self, s: usize, u: usize) -> f64 {
+        let (r, f) = (&self.cells[s].rows[u], &self.forward[u]);
+        let (n, k) = (if self.blurred { 0.0 } else { r.flux_n * self.keep(r.seen) }, f.strength());
+        1.0 / (n + k) + (k / (n + k)).powi(2) * f.doubt(self.centre_of(s), self.keep(f.seen))
+    }
+
+    /// How often what is learned about act `u` in cell `s` will be of use, counting later occasions
+    /// for less: from the next tick on for as long as one stays, and whenever one comes back. News
+    /// about a grip can be used on the next bite. News about leaving comes when one has left.
+    pub fn uses(&self, s: usize, u: usize) -> f64 {
+        let (c, h) = (&self.cells[s], self.genome.horizon());
+        let back = |r: &Row| r.next.iter().find(|e| e.to == s).map_or(0.0, |e| e.n);
+        let (n, again) = c.rows.iter().fold((1e-9, 0.0), |(n, b), r| (n + r.n, b + back(r)));
+        let stay = again / n;
+        // An act never tried here is taken to keep one here as often as the others do.
+        let here = (back(&c.rows[u]) + stay) / (c.rows[u].n + 1.0);
+        let share = (c.visits / self.popularity_total.max(1.0)).min(1.0);
+        h * here / (1.0 - h * stay) + share * h * h / (1.0 - h)
     }
 
     /// ln fit of every cell's field to a sensation predicted `steps` ahead by action `u`.
@@ -1348,31 +1374,31 @@ mod tests {
     }
 
     #[test]
-    fn novelty_shrinks_with_experience_and_untried_is_most_novel() {
+    fn novelty_and_doubt_shrink_with_experience() {
         let mut m = Mind::new(Genome::founder());
         m.perceive(&obs(0.0, 0.0), REST, 0.0, 9, 0);
-        let mut last = m.row_novelty(0, FORWARD) + m.flux_novelty(0, FORWARD);
+        let mut last = (m.row_novelty(0, FORWARD), m.doubt(0, FORWARD));
         for _ in 0..20 {
             m.cells[0].rows[FORWARD].add(0, 1.0);
             m.cells[0].rows[FORWARD].learn_flux(0.0, 1.0);
-            let h = m.row_novelty(0, FORWARD) + m.flux_novelty(0, FORWARD);
-            assert!(h < last);
-            last = h;
+            let now = (m.row_novelty(0, FORWARD), m.doubt(0, FORWARD));
+            assert!(now.0 < last.0 && now.1 < last.1);
+            last = now;
         }
     }
 
     #[test]
-    fn what_was_not_tried_for_long_becomes_worth_trying_again() {
+    fn what_was_not_tried_for_long_becomes_doubtful_again() {
         let mut m = Mind::new(Genome::founder());
         let o = obs(0.0, 0.0);
         for t in 0..60 {
             m.perceive(&o, if t % 2 == 0 { REST } else { FORWARD }, 0.0, 0, t);
         }
-        let fresh = m.novelty(0, FORWARD);
+        let fresh = m.doubt(0, FORWARD);
         for t in 60..2000 {
             m.perceive(&o, REST, 0.0, 0, t);
         }
-        let (stale, known) = (m.novelty(0, FORWARD), m.novelty(0, REST));
+        let (stale, known) = (m.doubt(0, FORWARD), m.doubt(0, REST));
         assert!(stale > 5.0 * fresh && stale > 5.0 * known, "fresh {fresh}, stale {stale}, known {known}");
         // Certainty fades, the belief itself does not.
         assert!(m.flux(0, FORWARD).abs() < 1e-3);

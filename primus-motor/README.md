@@ -25,14 +25,15 @@ To build it yourself on Arch:
 ```sh
 sudo pacman -S --needed rustup && rustup default stable
 ./build.sh                                   # writes dist/index.html
-cargo test --release                         # 45 tests, about 40 seconds
+cargo test --release                         # 48 tests, about 40 seconds
 cargo run --release --bin lab -- controls 3000
 ```
 
 The Rust crate has no dependencies. `lab` runs every experiment quoted below: `ecology`, `evolve`,
-`drift`, `garden`, `bodies`, `growth`, `controls`, `rivals`, `compass`, `corridor`, `ceiling`,
-`motion` and `balance`. The exceptions come from one-off programs and say so: the table on spinning, and
-three comparisons under "How thinking came to matter".
+`drift`, `garden`, `bodies`, `growth`, `controls`, `rivals`, `duel`, `meet`, `tastes`, `worth`, `compass`,
+`corridor`, `ceiling`, `motion` and `balance`. The exceptions come from one-off programs and say so. Each section
+was measured when that part was made, and later changes may have shifted its numbers. "How curiosity came to
+pay" and "Does the theory do any work?" describe the present version.
 `lab shapes target/shapes.svg` draws what the founders and random mutants grow into. `lab ark` packs
 what `lab evolve` left behind into `assets/ark.bin`.
 
@@ -81,14 +82,24 @@ panel plots.
 - *Depth.* Above the top level a candidate level always listens. It joins the body when it has
   earned 6 nats of evidence and is dropped when it loses its keep. Then the next candidate starts.
 
-**Action.** `G = risk - salience - novelty + G of the future`: stay near the preferred energy, look
-where a look would settle where you are, try what would teach you something. All in nats.
+**Action.** `G = risk + G of the future - what knowing would save`: stay near the preferred energy, and
+try what might turn out to be better. All in nats.
 
-*Novelty is counted in two parts.* What an act does for the body's energy always counts in full. Where
-an act leads and what places look like count, like salience, by a factor that is inherited (*wonder*).
-At 1 this is the full theory. The first cells start at 0, and evolution is free to raise it. What can
-be learned counts for the next step only: further ahead the plan would credit the same discovery at every
-visit. See "How thinking came to matter".
+*Curiosity is foresight, not a taste for news.* Trying an act moves the mind's estimate of what that act does
+for the body, and how far can be worked out beforehand: a long way if it is unsure, hardly if it knows. News
+is worth something if it could put another act first, and as often as the same choice comes up again:
+
+    curiosity = uses * E[ max(0, news - gap) ]
+
+*gap* is what parts the act from its best rival, *uses* how many later occasions there will be here, each
+counting for less. An inherited gene (*curiosity*, 1 at first) multiplies the result. See "How curiosity came to
+pay".
+
+*Information for its own sake* is what the textbook puts in this place. It is still there for where an act leads
+and where the mind is, by another inherited factor (*wonder*), which starts at 0.
+
+*Here or everywhere?* What an act did in one cell and what it does in general are weighed by how much the place
+has mattered so far. That is learned separately for each act. Resting is the same anywhere, a grip is not.
 
 *Plans* are an act done once, three or six times and then travelling up to twelve steps, or an act and then
 whatever the cells it leads to are worth.
@@ -170,8 +181,9 @@ day and favours north and south in turn. Mats grow around vents in the dark deep
 for most. A vent fades after 12 to 30 days, while its successor opens beside it. Detritus is what the
 dead and the wasteful leave behind; a quarter of what a gut cannot use is lost on the way. The current
 carries it and it settles where the water is slow.
-All food has a grain. There are six kinds of ground, each with its own grain, and a mouth gets four times as
-much when its grip runs along it. The grain of each kind of ground turns at random, about once in 1,500
+All food has a grain. There are six kinds of ground, each with its own grain, and a mouth gets five times as
+much when its grip runs along it. A bad grip also spoils food: what it tears loose but cannot hold floats off
+as detritus. The grain of each kind of ground turns at random, about once in 700
 ticks. Bodies can sense which kind of ground they are on, but not its grain.
 Leaves live on light but need detritus as fertiliser, and shade each other. Reefs stop bodies, scent
 and current, and small bodies fit through gaps that large ones do not.
@@ -188,20 +200,19 @@ every 150 ticks. A new spore takes the place of the one most like it.
 
 ## Does evolution do any work?
 
-Eight worlds ran for 50,000 ticks (56 of their days) from the five kinds of founder
-(`lab evolve 50000 out 0`, and `16` for the second four). They held 2 to 17 species of more than three
+Eight worlds ran for 30,000 ticks (33 of their days) from the five kinds of founder
+(`lab evolve 30000 out 0`, and `4` for the second four). They held 2 to 12 species of more than three
 members at a time, usually about 7. The starting organisms of the page come from these runs.
 
 - **Better, not just different.** 20 evolved and 20 founding spores, equally ignorant, were put into
   each of 16 worlds that none of their ancestors had seen, breeding true (`lab garden 3000`). After
-  750 ticks there were 60 against 29, after 3,000 ticks 135 against 17.
+  750 ticks there were 53 against 23, after 3,000 ticks 98 against 7.
 - **Selection or drift?** Each world had a shadow population with the same births and deaths, dealt
-  out at random. Four of 42 traits differed from the shadow in the same direction in all eight worlds, where
-  luck alone would give 0.3: slimmer bodies, less rooting in the ground, cheaper upkeep and more
-  digestion of detritus. Thirteen did so in at least seven worlds, where luck would give 3. The other
-  nine are less armour, fewer enzymes, fewer senses, fewer young kept attached, shorter waits between
-  broods, smaller gifts to the young, fewer mutations, more digestion of flesh, and minds that plan
-  further ahead. Some of these hang together: fewer senses make cheaper bodies.
+  out at random. Two of 43 traits differed from the shadow in the same direction in all eight worlds, where
+  luck alone would give 0.3: shorter waits between broods and fewer mutations. Seven did so in at least
+  seven worlds, where luck would give 3. The other five are more digestion of detritus, more senses, a
+  liking for warmth, more tolerance of the wrong warmth, and smaller gifts to the young. Runs of 50,000 ticks
+  under earlier rules showed more (thirteen), partly because they had longer.
 
 ## How hunters came to evolve
 
@@ -240,7 +251,11 @@ is a body that got more than half of all its energy from flesh:
 | before | 0% | 4% | not counted |
 | with hunters | 11% | 41% | at 40% of checkpoints |
 | with hunters, four unused worlds | 13% | 28% | at 80% of checkpoints |
-| present version, eight worlds | 11% | 23% | at 61% of checkpoints |
+| with the grain of the food, eight worlds | 11% | 23% | at 61% of checkpoints |
+| since curiosity pays, eight worlds, 15,000 to 30,000 ticks | 7% | 17% | at 46% of checkpoints |
+
+Hunters have become fewer with the last change. The eight worlds without curiosity had even less flesh (5%), so
+it is not curiosity that drove them out. A faster grain and shorter runs are the likelier reasons.
 
 In one unused world a family of species lived on 45 to 69% flesh from tick 27,500 to tick 47,500.
 
@@ -291,12 +306,13 @@ half of 50,000 ticks, mean of four worlds:
 | third rules, before hunters | 49% | 19% | 15% | 17% | 0% |
 | with hunters | 20% | 27% | 27% | 16% | 11% |
 | with hunters, four other worlds | 48% | 21% | 8% | 10% | 13% |
-| present rules | 13% | 39% | 27% | 10% | 11% |
-| present rules, four other worlds | 20% | 29% | 27% | 13% | 11% |
+| with hunters and poorer vents | 13% | 39% | 27% | 10% | 11% |
+| with hunters and poorer vents, four other worlds | 20% | 29% | 27% | 13% | 11% |
+| present rules, since curiosity pays (eight worlds, 30,000 ticks) | 15% | 42% | 22% | 14% | 7% |
 
 The rows for other worlds matter most, because I chose the rules by looking at the same four worlds each
-time. With hunters came faster algae, and at first light and the vents fell behind (6% and 9%). Under the
-present rules mats grow a third more slowly, but a mouthful of them is worth 1.6 times as much.
+time. With hunters came faster algae, and at first light and the vents fell behind (6% and 9%). Since then
+mats grow a third more slowly, but a mouthful of them is worth 1.6 times as much.
 
 What was wrong:
 
@@ -348,7 +364,7 @@ rooted stars their fresh fertiliser, so light is worth more and they breed when 
 My first explanation was that long arms worked like windmills, bringing in more ground than travelling
 does. Counted over more than about ten ticks they do not, and the change to the physics that followed
 from it is gone. `lab motion` keeps an eye on it now: with breeding, over 3,000 ticks, evolved bodies
-circle in 4% of all windows, and one of 57 common species did so more than a third of the time.
+circle in 4% of all windows, and none of 35 common species did so more than a third of the time.
 
 ## Is growth really unlimited?
 
@@ -373,10 +389,10 @@ costs time in proportion to the number of organisms and, less steeply, of cells.
 ## How thinking came to matter
 
 Under the rules before this, evolved organisms gained little from thinking. The same three duels and the
-same five lifetimes, measured on the old version and on this one, each with the organisms that had
+same five lifetimes, measured before and after a change to both mind and world, each with the organisms that had
 evolved under it (`lab rivals 1500 evolved`, 16 worlds, and `lab controls 3000 evolved`, 48 worlds):
 
-| evolved organisms without ... | lifetime lost, before | now | share of a shared world, before | now |
+| evolved organisms without ... | lifetime lost, before | after | share of a shared world, before | after |
 |---|---|---|---|---|
 | choosing by inference | 35% | 61% | 17 ± 4% | 3 ± 1% |
 | using their cells | 8% | 16% | 47 ± 5% | 19 ± 4% |
@@ -424,15 +440,106 @@ also less food.
 So mostly they know when to eat and do not waste energy. They choose the right grip only a little more often
 than chance.
 
-**Curiosity is still worth nothing.** I found no setting that changes that. An untried act looks as if it
-were free, while every act a mind knows costs energy. So a hungry mind tries things as it is. When untried
-acts are expected to cost what resting costs, curiosity pays again in the corridor (135 against 122 of 160
-survive), but both do worse than with that innocent optimism (160 and 160). The full theory, with
-*wonder* at 1, was a handicap wherever I tried it.
+**Curiosity was still worth nothing** after this. An untried act looks as if it were free, while every act a mind
+knows costs energy. So a hungry mind tries things as it is. When untried acts were expected to cost what resting
+costs, curiosity paid again in the corridor (135 against 122 of 160 survived), but both did worse than with
+that innocent optimism (160 and 160). The textbook version, with *wonder* at 1, was a handicap wherever I tried
+it. The next section tells what changed that.
 
 **What it costs.** Planning further ahead takes about twice the computing time per organism. The page
 spreads the thinking over the frames between two ticks, so it can hold about as many as before, but at Max
 it gets through fewer ticks per second.
+
+## How curiosity came to pay
+
+Until now curiosity was the one part of the theory that evolved organisms could do without. Without it they
+held 46 ± 3% of a shared world; 50% would mean it is worth nothing. Now they hold 41 ± 2% (96 worlds that
+had no part in choosing the rules). Per thousand ticks of life the curious have 0.31 ± 0.06 more births and
+0.06 ± 0.03 more deaths, so they multiply faster by 0.26 ± 0.07 (`lab duel 1500 ark nothing curiosity 96`).
+
+**It pays in young, not in years.** Where nobody breeds, the curious live 12% shorter lives than the
+incurious, 1547 against 1725 ticks (`lab controls 3000 evolved`), although they eat more and are better fed.
+In 72 other worlds the difference was 181 ± 30 ticks. I do not fully know why. It is the curiosity of the
+well-fed that costs them: if only the hungry were curious (below 30% energy) it was 44 ± 39 ticks, and if
+only the others were, 161 ± 36. Offspring does not settle which is better: against either half the incurious
+ended with 45 ± 3 and 44 ± 3%, against the whole with 41 ± 2% (one-off programs, 72 and 48 worlds). So being
+curious only when hungry might be the better rule. I left it, because the theory gives no reason for such a
+threshold.
+
+**What was wrong.** Three things, found one after the other:
+
+- **It was too quiet to matter.** It changed 4.7% of all choices, by 0.63 nats at the very most, in minds
+  that weigh 40 nats of hunger.
+- **It asked the wrong question.** The textbook counts information, whatever it is about. Made louder, it
+  was a handicap: in one trial the incurious ended with 73% of the world. Such a mind finds out how badly
+  the bad acts work, as eagerly as how well a promising one does.
+- **There was little to gain.** I gave some organisms food that always opened to their best grip, which is
+  all that curiosity about grips could ever have told them. They lived no longer. A patch was eaten empty in
+  about three bites, with a good grip or a bad one.
+
+**What changed in the mind.** It now asks what it would be worth to know: how far the news could move its
+estimate, whether that could change the choice, and how often the same choice will come up again. The
+formula is under "The model". Decision theory calls this the value of information or knowledge gradient. The
+result is in the same nats as hunger, so there is no weight to choose. Recent papers on active inference
+argue the same way. [Kandemir and Çelikok](https://arxiv.org/abs/2610.19046) find that raw information gain
+fades too fast to guide exploration, and [Wei](https://arxiv.org/abs/2408.06542) reads the epistemic term as
+the value of information. I could only read their abstracts.
+
+**What changed in the world.** A bad grip now spoils food: it tears loose what it cannot hold. It gets a
+fifth of what a good grip gets, where it used to get a quarter. And the grain turns about every 700 ticks
+instead of 1,500. Curiosity pays more the faster the world changes, as [Marković et
+al.](https://arxiv.org/abs/2101.08699) found for active inference in simpler tasks. In a trial it added 0.44
+to the food eaten when the grain turned every 5,000 ticks, 0.55 at 1,500 and 0.72 at 300.
+
+**Cells and curiosity can stand in for each other.** Each row is a duel between evolved organisms that are
+alike but for what the second kind lacks (`lab duel 1500 ark <first lacks> <second lacks>`, 32 worlds):
+
+| the first lacks | the second lacks | share of the second |
+|---|---|---|
+| nothing | curiosity | 41 ± 2% (96 worlds) |
+| nothing | cells | 46 ± 4% |
+| nothing | both | 19 ± 3% |
+| cells | both | 24 ± 4% |
+| curiosity | both | 22 ± 3% |
+
+A mind that takes its cells for one cannot tell situations apart, and without curiosity it loses badly for
+that. With curiosity it does nearly as well as a whole one, perhaps because it tries things until one works.
+So "using their cells" now looks less important than in the table of the previous section. That does not
+mean the mind has become worse at it: take curiosity away from both sides and cells are worth as much as
+before.
+
+**Evolving with curiosity leaves better genes.** Eight pairs of worlds began alike and ran for 30,000 ticks,
+with curiosity in one of each pair and without it in the other (`lab evolve 30000 out 0 incurious`). Then
+the two lines met in new worlds, pair by pair, and now both were curious (`lab meet`, 12 worlds per pair).
+The line that had evolved without curiosity ended with 40, 10, 28, 19, 61, 38, 21 and 11% of them, on
+average 28 ± 6%. All eight against all eight, it ended with 19%, whether or not it was given curiosity. Why
+the genes are better I have not found out.
+
+**How much is best?** The strength of curiosity is a gene, and it starts at 1, the value the theory gives.
+In a trial with the earlier organisms, strains with 0.3, 1, 3, 10 and 30 times that did equally well within
+the error (15 to 19% of a shared world each), and a strain with a hundredth had 12 ± 2% (`lab tastes`).
+Selection on the gene is weak, then: in eight worlds its average ended between 0.8 and 2.6, and between 0.7
+and 1.4 in the neutral shadows.
+
+**What did not help**, and is gone again: taking the square root of the information gained; learning how
+much tends to happen in each place; expecting smaller surprises from the start; feeling the kind of ground
+more strongly where there is more food; counting only the later occasions one would live to see.
+
+**What to hold against it**
+
+- **The advantage is modest.** It takes dozens of worlds to see it. Judging by the spread, the incurious
+  still come out ahead in about one world in three.
+- **I changed the world as well as the mind**, and I did so until curiosity paid. That was the request, but
+  it means that the result says something about this world, not about curiosity in general.
+- **Organisms that know the best grip still do much better** (`lab worth`). The curious have 1.8 ± 0.6
+  points more energy than the incurious in the same world and eat 5% more. Those that always get the best
+  grip have 10.1 ± 0.5 points more and eat 14% more. So curiosity gets hold of about a fifth of what there
+  is to gain.
+- **When food is far, curiosity kills.** In a corridor with food nine places away 26 of 160 curious minds
+  survive and 86 incurious ones (`lab corridor`). Presumably the curious stop to try things on the way.
+- **The small trial shows a small effect.** In a larder with three grips the curious get 2.9 ± 0.9 points
+  more of their food open (240 runs). Much of it seems to come from the few that would otherwise stay with a
+  fair grip for life: 26 got less than 85% of the best with curiosity, 44 without.
 
 ## Does the theory do any work?
 
@@ -441,37 +548,41 @@ world by world against the first row (`lab controls 3000`, and `lab controls 300
 
 | | first cells: mean lifetime | loss | evolved: mean lifetime | loss |
 |---|---|---|---|---|
-| active inference | 1847 ± 47 | | 1579 ± 41 | |
-| no curiosity | 2051 ± 44 | -204 ± 49 | 1609 ± 41 | -30 ± 43 |
-| no growth | 1984 ± 48 | -137 ± 73 | 1233 ± 39 | 345 ± 43 |
-| cells as one | 1257 ± 29 | 590 ± 50 | 1326 ± 35 | 253 ± 43 |
-| random actions | 1184 ± 46 | 663 ± 49 | 614 ± 25 | 964 ± 48 |
+| active inference | 1785 ± 52 | | 1547 ± 38 | |
+| no curiosity | 1628 ± 46 | 157 ± 55 | 1725 ± 41 | -178 ± 44 |
+| no growth | 786 ± 23 | 999 ± 49 | 1097 ± 38 | 450 ± 44 |
+| cells as one | 828 ± 27 | 957 ± 43 | 1401 ± 41 | 146 ± 42 |
+| random actions | 930 ± 35 | 855 ± 58 | 626 ± 24 | 921 ± 40 |
 
-The same in competition, with breeding: 24 of each kind in one world, 16 worlds. Share that the lacking kind
+The same in competition, with breeding: 24 of each kind in one world, 32 worlds. Share that the lacking kind
 holds after 1,500 ticks; 50% would mean that the part is worth nothing (`lab rivals 1500`, and
 `lab rivals 1500 evolved`):
 
 | without ... | first cells | evolved |
 |---|---|---|
-| curiosity | 54 ± 2% | 46 ± 3% |
-| cells (as one) | 11 ± 1% | 19 ± 4% |
-| choice (random actions) | 31 ± 3% | 3 ± 1% |
+| curiosity | 41 ± 2% | 41 ± 2% (96 worlds) |
+| cells (as one) | 17 ± 2% | 46 ± 4% |
+| choice (random actions) | 17 ± 2% | 4 ± 2% |
 
 What to hold against these numbers:
 
-- **Curiosity is worth nothing.** Without it the first cells even live longer. The section above says why.
+- **Curiosity shortens the lives of evolved organisms**, and still leaves them more young. The section above
+  tells what I know about it.
+- **Cells look worth little to evolved organisms here.** Curiosity makes up for them. Without it they are worth as
+  much as ever, see the section above.
 - **Growth means two things.** A bigger body also stores more, and without growth nobody breeds. "Cells
   as one" is the fairer question to the mind.
-- **For the first cells growth does not pay in lifetime.** Bigger bodies burn more. It pays in young.
 - **They are poor navigators.** Hungry and on bare ground, the first cells do not steer towards the smell
-  of food any better than chance would. A ten-line scripted forager with the same senses survives in 185
-  of 192 cases, against 126 of those that think and 54 of those that throw dice (`lab compass 1500`).
-- **A corridor shows the limits of planning.** With food six places away 160 of 160 survive, with or without
-  curiosity, and none that throws dice. At nine places it is 84, at sixteen 2 (`lab corridor`).
-- **The world was tuned.** I changed food, vents, costs and the number of niches until thinking paid
-  and more than one way of life lasted. Tuning used worlds 0 to 999, the same ones `evolve` starts
-  from, and for the balance of foods worlds 10,500 to 10,507. Garden, controls, rivals and compass use
-  other worlds from 10,000 up, which were not used for tuning.
+  of food any better than chance would. A ten-line scripted forager with the same senses survives in 182
+  of 192 cases, against 107 of those that think, 88 of the incurious and 36 of those that throw dice
+  (`lab compass 1500`).
+- **A corridor shows the limits of planning, and of curiosity.** With food six places away 154 of 160 survive,
+  all 160 without curiosity, and none that throws dice. At nine places it is 26 against 86, at sixteen 0
+  against 1 (`lab corridor`).
+- **The world was tuned.** I changed food, vents, costs, the grain and the number of niches until thinking and
+  then curiosity paid and more than one way of life lasted. Tuning used worlds 0 to 999, the same ones
+  `evolve` starts from, and 10,000 to 10,999. Everything in this section and the one above comes from worlds
+  from 20,000 up, which were not used for tuning, except where it says "trial".
 
 ## Approximations and choices
 
@@ -480,6 +591,8 @@ What to hold against these numbers:
   linear model.
 - Only some cells have their plans refreshed on each tick, so that large minds stay affordable.
 - Salience is a lower bound on the mutual information, not the exact value.
+- Curiosity looks one act ahead: what a single try could teach, not a series of them. It assumes that the
+  rivals of an act stay as they are, and that the mind will be as hungry later as it is now.
 - Belief keeps the six most probable states.
 - A "species" is a cluster: a genome belongs to the first type specimen within a fixed distance.
   Mixing of genes stops at the same distance.
@@ -513,6 +626,7 @@ The simulation is the same with or without the drawing. These come from it:
 | Red, and a flinch | it was bitten on this tick |
 | Pale and thin | it is short of energy |
 | Light running from cell to cell | its belief about the situation it is in |
+| Its eyes widen | it does something that it would not have done but for the chance to learn |
 | A small body pinched off on a thread | a birth |
 | Coming apart slowly; torn towards a mouth | it starved; it was eaten, and by whom |
 
@@ -547,3 +661,6 @@ indices must be fixed up when a cell is removed, which is what most of `fuse` do
 - Kolchinsky, Tracey, [Estimating Mixture Entropy with Pairwise Distances](https://arxiv.org/pdf/1706.02419)
 - Millidge, Tschantz, Buckley, [Whence the Expected Free Energy?](https://arxiv.org/abs/2004.08128) (2021)
 - Champion, Bowman, Marković, Grześ, [Reframing the Expected Free Energy: Four Formulations and a Unification](https://arxiv.org/abs/2402.14460)
+- Kandemir, Çelikok, [What Information Buys in Active Inference](https://arxiv.org/abs/2610.19046) (2026). Only the abstract.
+- Wei, [Value of Information and Reward Specification in Active Inference and POMDPs](https://arxiv.org/abs/2408.06542) (2024). Only the abstract.
+- Marković et al., [An empirical evaluation of active inference in multi-armed bandits](https://arxiv.org/abs/2101.08699) (2021). Only the abstract.

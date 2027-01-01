@@ -185,10 +185,13 @@ pub const DYE: usize = 25;
 /// How many ticks it takes for what an act was found to do to be half forgotten, or nearly so (a
 /// factor of e). It is the mind's own estimate of how fast the world changes.
 pub const MEMORY: usize = 26;
-/// How much finding out where one is, and what follows what, counts beside finding out what acts do
-/// for the body. At 1 the mind follows the full theory.
+/// How much finding out where one is, and what follows what, counts for its own sake. At 1 the mind
+/// follows the textbook.
 pub const WONDER: usize = 27;
-pub const T: usize = 28;
+/// How much finding out what acts do for the body counts, in units of the free energy it should save
+/// this body by itself. Daughters inherit what was learned, so more than 1 can pay.
+pub const CURIOSITY: usize = 28;
+pub const T: usize = 29;
 
 /// How a trait varies. `Ratio` traits change by a factor, `Step` traits by an amount.
 #[derive(Clone, Copy, PartialEq)]
@@ -250,6 +253,7 @@ pub const TRAITS: [Trait; T] = [
     t("dye", 0.0, 0.0, 1.0, Vary::Wheel, 0.03),
     t("memory", 400.0, 20.0, 20000.0, Vary::Ratio, 0.12),
     t("wonder", 0.0, 0.0, 1.0, Vary::Step, 0.04),
+    t("curiosity", 1.0, 0.01, 100.0, Vary::Ratio, 0.12),
 ];
 
 #[derive(Clone, Debug)]

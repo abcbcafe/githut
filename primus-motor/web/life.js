@@ -13,7 +13,7 @@ function hatch(o) {
   const a = view.agents, h = a[o + A.h], id = a[o];
   return {id, x: a[o + A.x], y: a[o + A.y], h, vx: 0, vy: 0, vh: 0, X: 0, Y: 0, size: 1, grow: 0, L: 1, k: 1, lag: nodes().fill(h),
     px: nodes(), py: nodes(), pa: nodes(), pw: nodes().fill(1), wavy: true, swirl: 0, flap: 0, beat: 0, long: 1, broad: 1, sx: 0, sy: 0,
-    phase: id * 1.7, effort: .3, vigour: 1, plump: 1, gape: 0, snap: 0, lunge: 0, flinch: 0, blink: -1 - id % 5, vac: id * .37 % 1,
+    phase: id * 1.7, effort: .3, vigour: 1, plump: 1, gape: 0, wide: 0, snap: 0, lunge: 0, flinch: 0, blink: -1 - id % 5, vac: id * .37 % 1,
     gulps: [], glow: new Float32Array(0), cord: 0, mark: null, tick: -1, tile: -1, skin: null, skinned: -1, dead: 0, drawn: false};
 }
 /* Something new has happened: eight times a second at normal speed. */
@@ -130,6 +130,7 @@ function move(p, t, dt, quick, pace) {
   const chew = a[o + A.feeding] > .3 && a[o + A.flags] & 8 ? .4 + .35 * Math.sin(clock * 8 + p.id) : a[o + A.feeding] > .3 ? .3 : .1;
   p.gape = p.snap > 0 ? 1.15 * Math.sin(Math.PI * Math.min(1, (1 - p.snap) * 1.25)) ** 1.5 : rise(p.gape, chew, 14, d);
   if (p.size < 1 || p.grow) { p.grow += ((1 - p.size) * 60 - p.grow * 8) * Math.min(d, .03); p.size += p.grow * Math.min(d, .03); if (Math.abs(1 - p.size) < .005 && Math.abs(p.grow) < .05) { p.size = 1; p.grow = 0; } }
+  p.wide = rise(p.wide, a[o + A.whim], a[o + A.whim] > p.wide ? 9 : 3, d);
   p.cord = Math.max(0, p.cord - d);
   p.blink = p.blink > 1 ? -2 - 5 * Math.random() : p.blink + d * (p.blink > 0 ? 7 : 1);
   p.vac = (p.vac + d * (.12 + .05 * p.effort)) % 1;

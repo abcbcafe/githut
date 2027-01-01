@@ -53,8 +53,8 @@ svg{width:20px;height:20px;display:block;margin:auto;fill:none;stroke:currentCol
 .act .hold,#here .hold{display:inline-block;width:15px;height:15px;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;vertical-align:-3px}
 .act{display:grid;grid-template-columns:132px minmax(0,1fr) 30px;align-items:center;gap:10px;height:26px}
 .act b{font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.act.now b{font-weight:600}
-.act u{display:block;height:10px;background:var(--line);border-radius:2px;text-decoration:none}
-.act u i{display:block;height:100%;border-radius:2px;background:var(--soft)}.act.now u i{background:var(--stain)}
+.act u{display:flex;overflow:hidden;height:10px;background:var(--line);border-radius:2px;text-decoration:none}
+.act u i{display:block;height:100%;background:var(--soft)}.act u s{display:block;height:100%;background:var(--sun)}.act.now u i{background:var(--stain)}
 .act span{text-align:right;font-variant-numeric:tabular-nums;color:var(--soft);font-size:15px}
 .row,.tick{display:flex;align-items:center;gap:12px;min-height:44px}
 .row span{width:76px}.row output{width:30px;text-align:right;font-variant-numeric:tabular-nums}

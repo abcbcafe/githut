@@ -13,7 +13,7 @@ use crate::skin::{Skin, RIM};
 use crate::world::*;
 use std::cell::RefCell;
 
-pub const AGENT: usize = 50;
+pub const AGENT: usize = 51;
 pub const LIMB: usize = 6;
 pub const CELL: usize = 10;
 pub const SPECIES_ROW: usize = 20;
@@ -110,7 +110,7 @@ pub extern "C" fn pm_rule(which: u32, value: f32) {
         let r = &mut a.world.rules;
         match which {
             0 => r.sunlight = value.clamp(0.0, 4.0) as f64,
-            1 => r.curiosity = value.clamp(0.0, 1.0) as f64,
+            1 => r.curiosity = value.clamp(0.0, 5.0) as f64,
             2 => r.growth = value > 0.5,
             3 => r.breeding = value > 0.5,
             4 => r.mutation = value.clamp(0.0, 5.0) as f64,
@@ -252,6 +252,7 @@ pub extern "C" fn pm_snapshot() {
                 act.bite as f32,
             ]);
             agents.extend(a.meals.map(|m| m as f32));
+            agents.push(m.whim as f32);
         }
 
         species.clear();
@@ -301,6 +302,7 @@ pub extern "C" fn pm_snapshot() {
             w.agents.iter().map(|a| a.mind.genome.senses.len() as f32).sum::<f32>() / n,
         ]);
         stats.extend(p.locks.map(|l| l as f32));
+        stats.push(w.agents.iter().map(|a| a.curious as f32).sum::<f32>() / n);
     })
 }
 
@@ -357,9 +359,10 @@ pub extern "C" fn pm_inspect(id: u32) -> u32 {
             a.peak as f32,
             a.deft as f32,
             w.place.coat(a.x, a.y) as f32,
+            a.curious as f32,
         ]);
         for p in &m.prospects {
-            detail.extend([p.risk, p.salience, p.novelty, p.future, p.total, p.p].map(|v| v as f32));
+            detail.extend([p.risk, p.salience, p.novelty, p.future, p.total, p.p, p.sober].map(|v| v as f32));
         }
 
         levels.clear();
@@ -472,7 +475,7 @@ mod tests {
             (a.id, a.mind.senses(), a.mind.acts(), a.mind.cells.len())
         });
         assert_eq!(pm_inspect(id), 1);
-        assert_eq!(pm_len(3), 12 + acts * 6);
+        assert_eq!(pm_len(3), 13 + acts * 7);
         assert_eq!(pm_len(4), cells * (senses + FIELD_TAIL));
         assert_eq!(pm_inspect(u32::MAX), 0);
         // Every living body gets a skin that covers the middle of each of its cells.

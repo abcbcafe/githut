@@ -1,20 +1,26 @@
 //! Acting: policies are inferred, not looked up. The expected free energy of an action is
 //!
 //!   G(u) =   risk       KL[ Q(energy' | u) || P(energy | preferences) ]
-//!          - salience   I( o' ; s' | u )        what a look would reveal about where I am
-//!          - novelty    I( o' ; theta | u )     what trying would teach me about how things work
-//!          + horizon * E[ G from there on ]
+//!          + horizon * E[ G from there on, as things look now ]
+//!          - curiosity  how much lower that will be for knowing what the act turned out to do
 //!
 //! and an action is drawn from Q(u) = softmax( -precision * G(u) ).
 //!
-//! Novelty has two parts. What an act does for the body's energy always counts in full. Where it leads
-//! and what places look like count, like salience, by a factor that is inherited (`WONDER`) and starts
-//! at 0; 1 is the full theory. A mind with many cells never finishes learning which one follows which,
-//! so at 1 its curiosity never settles (see the README).
+//! Curiosity is not a taste for news as such. Trying an act moves the estimate of what it does for the
+//! body by an amount that can be worked out beforehand, `s`: much if the mind is unsure of it here,
+//! little if it knows. Most such news changes nothing. It is worth something if it could put another act
+//! first, and it is worth it as often as the same choice will come up again:
 //!
-//! What can be learned counts for the next step only. The tail below treats a cell as the same at
-//! every visit, so novelty in it would be credited again and again for something that one try settles:
-//! 0.2 nats became several, and drowned out hunger.
+//!   uses * E[ max(0, news - gap) ],   news ~ N(0, s^2),   gap = what parts the act from its best rival.
+//!
+//! This is what planning on to the situations in which one will have learned comes to, one look ahead
+//! and in closed form (decision theory knows it as the knowledge gradient). It is in the same nats as
+//! hunger, so nobody has to say how many nats of news a nat of hunger is worth.
+//!
+//! The textbook term, information gained as such, is still there for the outside: where acts lead
+//! (novelty) and where one is (salience). It counts by a factor that is inherited (`WONDER`) and
+//! starts at 0. For what acts do for the body it was worth nothing: it fades long before a choice is
+//! settled, and it likes to know useless things as much as useful ones (see the README).
 //!
 //! There is no preference over anything outside the body, so ambiguity about the outside enters
 //! only through salience: with flat preferences, risk + ambiguity = -salience + constant.
@@ -26,7 +32,7 @@
 //! first step uses the full belief. A bounded number of cells is refreshed per tick, so a mind can
 //! grow without slowing down its owner's planning.
 
-use crate::genome::{BETA, PRECISION, WONDER};
+use crate::genome::{BETA, CURIOSITY, PRECISION, WONDER};
 use crate::math::Rng;
 use crate::mind::{Mind, Prospect, Values, GENERAL, KN};
 
@@ -41,6 +47,21 @@ const STRIDES: [usize; 3] = [2, 5, 12];
 
 /// And before travelling it may do u more than once. With food behind you one turn brings you no nearer.
 const TIMES: [usize; 3] = [1, 3, 6];
+
+/// Policies that start with the same act.
+const POLICIES: usize = 1 + TIMES.len() * STRIDES.len();
+
+/// E[ max(0, x - gap) ] for x ~ N(0, s^2).
+fn surpass(s: f64, gap: f64) -> f64 {
+    if s <= 0.0 {
+        return 0.0;
+    }
+    let z = gap / s;
+    let density = (-0.5 * z * z).exp() / std::f64::consts::TAU.sqrt();
+    // The normal tail by a logistic fit that is never off by more than 0.00015.
+    let beyond = 1.0 / (1.0 + (1.5976 * z + 0.07056 * z * z * z).exp());
+    (s * (density - z * beyond)).max(0.0)
+}
 
 /// Position on the energy axis: lower knot and fraction toward the next.
 #[inline]
@@ -69,6 +90,15 @@ impl Mind {
     /// An empty body is a surprise that lasts: hunger at zero, for the whole horizon.
     fn death(&self) -> f64 {
         self.genome.hunger(0.0) / (1.0 - self.genome.horizon())
+    }
+
+    /// Probability of each act, given the expected free energy of the policies that start with it.
+    fn weigh(&self, scores: &[[f64; POLICIES]]) -> Vec<f64> {
+        let best = scores.iter().flatten().cloned().fold(f64::INFINITY, f64::min);
+        let precision = self.genome.t[PRECISION];
+        let w: Vec<f64> = scores.iter().map(|s| s.iter().map(|g| (-precision * (g - best)).exp()).sum()).collect();
+        let z: f64 = w.iter().sum();
+        w.into_iter().map(|w| w / z).collect()
     }
 
     /// Average prospects of a typical state: what an unknown transition is worth.
@@ -190,8 +220,25 @@ impl Mind {
         out
     }
 
-    /// Infer what to do. `curiosity` scales both epistemic terms; the theory says 1, and any other
-    /// value is an ablation.
+    /// What it is worth to find out more about each act where one is, given what each of them costs as
+    /// far as one knows: how much free energy it is expected to save later.
+    fn insight(&self, energy: f64, costs: &[f64]) -> Vec<f64> {
+        // Nats per unit of energy, as far as the horizon reaches.
+        let (i, _) = locate(energy);
+        let slope = ((self.vbar[i] - self.vbar[i + 1]) as f64 * (KN - 1) as f64).max(0.0);
+        let about = |f: &dyn Fn(usize) -> f64| self.belief.iter().map(|&(s, q)| q * f(s)).sum::<f64>();
+        (0..costs.len())
+            .map(|u| {
+                let doubt = about(&|s| self.doubt(s, u));
+                let news = slope * self.forward[u].within.sqrt() * doubt / (1.0 + doubt).sqrt();
+                let rival = (0..costs.len()).filter(|&v| v != u).map(|v| costs[v]).fold(f64::INFINITY, f64::min);
+                self.genome.t[CURIOSITY] * about(&|s| self.uses(s, u)) * surpass(news, (costs[u] - rival).abs())
+            })
+            .collect()
+    }
+
+    /// Infer what to do. `curiosity` scales everything that is worth doing for the sake of finding
+    /// out; the theory says 1, and any other value is an ablation.
     pub fn act(&mut self, energy: f64, curiosity: f64, rng: &mut Rng) -> usize {
         self.refresh_typical();
         self.clock += 1;
@@ -268,20 +315,15 @@ impl Mind {
             out.novelty = novelty;
             out.risk = self.genome.hunger(e1.clamp(0.0, 1.0));
             out.future = horizon * future;
-            out.total = if e1 <= 0.0 {
-                death
-            } else {
-                out.risk - curiosity * (out.salience + out.novelty) + out.future
-            };
+            out.total = if e1 <= 0.0 { death } else { out.risk + out.future };
         }
 
         // Score the longer policies with the forward model and sum them into their first action.
-        let mut scores = vec![[f64::INFINITY; 1 + TIMES.len() * STRIDES.len()]; acts];
+        let mut scores = vec![[f64::INFINITY; POLICIES]; acts];
         for u in 0..acts {
             scores[u][0] = prospects[u].total;
             let mut next = Vec::new();
             let flux = self.forward[u].predict(&now, &mut next);
-            let known = prospects[u].risk - curiosity * (prospects[u].salience + prospects[u].novelty);
             let (mut e, mut paid, mut discount, mut done, mut ahead) = (energy + flux, 0.0, horizon, 1, Vec::new());
             for (r, &times) in TIMES.iter().enumerate() {
                 while done < times {
@@ -298,7 +340,7 @@ impl Mind {
                 }
                 for (i, far) in self.stride(next.clone(), e).into_iter().enumerate() {
                     let tail = paid + discount * far;
-                    let g = known + tail;
+                    let g = prospects[u].risk + tail;
                     scores[u][1 + r * STRIDES.len() + i] = g;
                     if g < prospects[u].total {
                         prospects[u].total = g;
@@ -307,24 +349,34 @@ impl Mind {
                 }
             }
         }
-        let best = scores.iter().flatten().cloned().fold(f64::INFINITY, f64::min);
-        let precision = self.genome.t[PRECISION];
-        let w: Vec<f64> = scores.iter().map(|s| s.iter().map(|g| (-precision * (g - best)).exp()).sum()).collect();
-        let z: f64 = w.iter().sum();
-        for (p, w) in prospects.iter_mut().zip(&w) {
-            p.p = w / z;
+        // So much for what the acts are worth as things look now. Then what is worth finding out.
+        let costs: Vec<f64> = prospects.iter().map(|p| p.total).collect();
+        let sober = self.weigh(&scores);
+        for (u, worth) in self.insight(energy, &costs).into_iter().enumerate() {
+            let p = &mut prospects[u];
+            p.novelty += worth;
+            let bonus = curiosity * (p.salience + p.novelty);
+            p.total -= bonus;
+            scores[u].iter_mut().for_each(|g| *g -= bonus);
+        }
+        let w = self.weigh(&scores);
+        for (p, (&w, &sober)) in prospects.iter_mut().zip(w.iter().zip(&sober)) {
+            (p.p, p.sober) = (w, sober);
         }
         self.prospects = prospects;
-        rng.pick(&w)
+        let u = rng.pick(&w);
+        self.whim = (1.0 - sober[u] / w[u].max(1e-12)).max(0.0);
+        u
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::surpass;
     use crate::genome::Genome;
     use crate::math::Rng;
     use crate::mind::{Mind, FEED, FOOD};
-    use crate::trials::corridor;
+    use crate::trials::{corridor, larder};
 
     /// The claim the whole simulator rests on: same body, same corridor, but one infers what to do and
     /// the other throws dice. It holds for a short corridor; see `lab corridor` for long ones.
@@ -346,6 +398,26 @@ mod tests {
         println!("of {RUNS}: curious {curious}, random {random}");
         assert!(curious >= 144, "curious agents should almost always survive: {curious}");
         assert!(random <= 8, "{random}");
+    }
+
+    /// What is known to work is good enough to live on here, so hunger does not ask for more. Only a
+    /// mind to which it is worth something to know looks whether another grip does better.
+    #[test]
+    fn curiosity_finds_the_better_grip() {
+        // Most lives find it either way. Over 240 seeds the difference was 0.029 ± 0.009, and it came from
+        // the lives that got stuck with a fair grip: 26 with curiosity, 44 without.
+        let opened = |c: f64| (0..60).map(|seed| larder(3, c, seed)).sum::<f64>() / 60.0;
+        let (curious, sober, random) = (opened(1.0), opened(0.0), opened(f64::NAN));
+        println!("opened: curious {curious:.3}, without curiosity {sober:.3}, random {random:.3}");
+        assert!(curious > sober + 0.01 && sober > random + 0.2, "{curious} {sober} {random}");
+    }
+
+    #[test]
+    fn news_is_worth_something_only_if_it_could_change_ones_mind() {
+        // A rival as good: half of the mean absolute deviation. One out of reach: nothing.
+        assert!((surpass(1.0, 0.0) - 0.39894).abs() < 1e-4);
+        assert!((surpass(1.0, 1.0) - 0.08332).abs() < 2e-4);
+        assert!(surpass(1.0, 6.0) < 1e-6 && surpass(0.0, 0.0) == 0.0);
     }
 
     /// The control that asks what cells are worth to the mind: they differ, but it cannot tell.

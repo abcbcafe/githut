@@ -25,9 +25,9 @@ const LEAF_GAIN: f64 = 0.08;
 const FERTILISER: f64 = 0.5;
 const HALF: f64 = 0.08;
 /// How closely a grip has to fit a coat, and what a mouth gets past a coat that it does not open:
-/// enough to get by on for a while, a quarter of what somebody gets who knows better.
+/// enough to get by on for a while, a fifth of what somebody gets who knows better.
 const FIT: f64 = 0.12;
-const LEAK: f64 = 0.25;
+const LEAK: f64 = 0.2;
 /// How much of a meal that the gut cannot use ends up as detritus. The rest is lost as heat. When all
 /// of it came back, scavengers could eat the same meal over and over, and a bad gut cost nothing.
 const EGESTED: f64 = 0.75;
@@ -91,8 +91,12 @@ pub enum Lack {
     Growth,
     /// The body grows, but the mind plans as if all its cells were one.
     Cells,
+    /// Both of these at once: one cell, and nothing it wants to know.
+    CuriosityAndCells,
     /// Perceives and learns, but acts by dice.
     Choice,
+    /// Not a handicap but a yardstick: food gives way to it as if it always used the best of its grips.
+    Told,
 }
 
 /// How much of what it tugs at a mouth gets.
@@ -147,6 +151,8 @@ pub struct Agent {
     pub lack: Lack,
     /// Slow average of how far it got its food open, when there was any.
     pub deft: f64,
+    /// Slow average of how much its acts owe to curiosity.
+    pub curious: f64,
     /// Yardstick: hard-coded forager that follows its nose and is told the grip. No agent is ever born this way.
     pub oracle: bool,
     /// Experimenter's label, inherited.
@@ -410,6 +416,7 @@ impl World {
             rest_until: self.tick() + (0.9 * mind.genome.t[PAUSE]) as u64,
             lack: Lack::Nothing,
             deft: 0.0,
+            curious: 0.0,
             oracle: false,
             mark: 0,
             peak: mind.size(),
@@ -634,13 +641,17 @@ impl World {
         }
     }
 
-    /// Eat what is underneath, as far as the grip opens its coat, preferring what the gut can use. Part
-    /// of the rest passes through.
+    /// Eat what is underneath, as far as the grip opens its coat, preferring what the gut can use. What a
+    /// bad grip tears loose but cannot hold floats off, and part of what the gut cannot use passes through.
     fn graze(&mut self, i: usize, effort: f64) {
         let a = &mut self.agents[i];
         let diet = a.organs.diet;
         let mouth = MOUTHFUL * a.mass() * effort * (1.0 - 0.9 * a.mind.genome.t[LEAF]) / (1.0 + 0.4 * a.act().go.abs());
-        let open = opens(a.act().grip, self.place.locks[self.place.coat(a.x, a.y)]);
+        let lock = self.place.locks[self.place.coat(a.x, a.y)];
+        let mut open = opens(a.act().grip, lock);
+        if a.lack == Lack::Told {
+            open = a.mind.genome.acts.iter().filter(|a| a.feed > 0.3).map(|a| opens(a.grip, lock)).fold(open, f64::max);
+        }
         let want = (open * mouth).min(a.capacity() - a.energy).max(0.0);
         let mut there = [0.0f64; 3];
         let food = &mut self.place.food;
@@ -656,14 +667,15 @@ impl World {
         a.deft += 0.05 * dense / (dense + 0.05) * (open - a.deft);
         let mut waste = 0.0;
         for k in 0..3 {
-            let got = (want * diet[k] * there[k] / appeal).min(0.6 * there[k]);
+            let got = (want * diet[k] * there[k] / appeal).min(0.6 * open * there[k]);
             if got <= 0.0 {
                 continue;
             }
-            let left = (1.0 - got / there[k]) as f32;
+            let torn = got * (1.0 - open) / open;
+            let left = (1.0 - (got + torn) / there[k]) as f32;
             a.ground.iter().for_each(|&c| food[k][c as usize] *= left);
             a.gain(RICH[k] * diet[k] * got, k);
-            waste += (1.0 - diet[k]) * got;
+            waste += torn + (1.0 - diet[k]) * got;
         }
         self.place.litter(1, &a.ground, EGESTED * waste / a.ground.len() as f64);
     }
@@ -958,8 +970,10 @@ fn think(a: &mut Agent, o: Obs, rules: &Rules, tick: u32, rng: &mut Rng) {
     } else if a.lack == Lack::Choice {
         rng.below(a.mind.acts())
     } else {
-        a.mind.blurred = a.lack == Lack::Cells;
-        a.mind.act(a.fraction(), if a.lack == Lack::Curiosity { 0.0 } else { rules.curiosity }, rng)
+        a.mind.blurred = matches!(a.lack, Lack::Cells | Lack::CuriosityAndCells);
+        let curious = !matches!(a.lack, Lack::Curiosity | Lack::CuriosityAndCells);
+        a.curious += (a.mind.whim - a.curious) / (tick as f64 + 1.0 - a.born as f64).clamp(1.0, 100.0);
+        a.mind.act(a.fraction(), if curious { rules.curiosity } else { 0.0 }, rng)
     };
 }
 
@@ -1130,7 +1144,7 @@ mod tests {
             before = place.locks;
         }
         let each = ticks as f64 * COATS as f64 / changes as f64;
-        assert!((900.0..2500.0).contains(&each), "every {each} ticks");
+        assert!((450.0..1100.0).contains(&each), "every {each} ticks");
         assert!((0..COATS).all(|k| place.coat.iter().filter(|&&c| c as usize == k).count() > W * H / 40), "a coat is missing");
     }
 

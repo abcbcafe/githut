@@ -283,7 +283,7 @@ const origin = g => founders.reduce((b, f) => strange(g, f) < strange(g, b) ? f 
 const figure = v => typeof v === 'string' ? v : v >= 20 ? whole(v) : v >= 1 ? v.toFixed(1) : v.toFixed(2);
 function genes() {
   const g = mind.genes, founder = origin(g), own = list => new Set(list.map(x => x.id)), old = own(founder.senses);
-  $('acts').innerHTML = g.names.map((n, i) => `<div class="act"><b>${n}${g.acts[i].feed > .3 ? hold(g.acts[i].grip) : ''}</b><u><i></i></u><span></span></div>`).join('');
+  $('acts').innerHTML = g.names.map((n, i) => `<div class="act"><b>${n}${g.acts[i].feed > .3 ? hold(g.acts[i].grip) : ''}</b><u><i></i><s></s></u><span></span></div>`).join('');
   const fresh = g.senses.filter(x => !old.has(x.id));
   $('sensed').textContent = `${g.senses.length}${fresh.length ? `, ${fresh.length} new` : ''}`;
   const tally = new Map();
@@ -305,7 +305,7 @@ function panel(force) {
   $('census').textContent = growing ? `Day ${Math.floor(s[0] / DAY) + 1}, time-lapse of the first generation` : `Day ${Math.floor(s[0] / DAY) + 1}, ${whole(s[2])} ${s[2] === 1 ? 'organism' : 'organisms'} of ${many} species`;
   $('one').hidden = !chosen; $('all').hidden = !!chosen;
   if (!chosen) {
-    facts('facts', [['Generation', whole(s[11])], ['Season', s[1] > .5 ? 'north warm' : s[1] < -.5 ? 'south warm' : 'even'], ['Largest', whole(s[4]) + ' cells'], ['Born', whole(s[7])], ['Starved', whole(s[8])], ['Eaten', whole(s[9])], ...(s[12] ? [['Dice-rollers', whole(s[12])]] : [])]);
+    facts('facts', [['Generation', whole(s[11])], ['Season', s[1] > .5 ? 'north warm' : s[1] < -.5 ? 'south warm' : 'even'], ['Largest', whole(s[4]) + ' cells'], ['Born', whole(s[7])], ['Starved', whole(s[8])], ['Eaten', whole(s[9])], ['To find out', Math.round(s[CURIOUS] * 100) + '%'], ...(s[12] ? [['Dice-rollers', whole(s[12])]] : [])]);
     tree();
     chart('cP', world, 'pop', 'popnow', whole);
     return;
@@ -325,7 +325,7 @@ function panel(force) {
   const tied = a[o + A.tie] ? '. Still attached to its mother' : '';
   $('kin').textContent = a[o + A.flags] & 16 ? 'Perceives and learns, but acts by dice' : a[o + A.gen] ? `No. ${whole(chosen.id)}, generation ${a[o + A.gen]}, child of no. ${whole(a[o + A.parent])}${tied}` : `No. ${whole(chosen.id)}, settled as a spore that knew nothing`;
   $('dive').textContent = cam.ts > INSIDE ? 'Step back out' : 'Look inside';
-  facts('body', [['Cells', whole(a[o + A.size])], ['Levels', String(a[o + A.depth])], ['Energy', Math.round(a[o + A.energy] * 100) + '%'], ['Age in ticks', whole(a[o + A.age])], ['Young', whole(a[o + A.young])], ['Of its kind', whole(kin.get(a[o + A.kind])?.count ?? 1)], ...(mind.genes.acts.some(g => g.feed > .3) && d[10] > 0 ? [['Gets food open', Math.round(d[10] * 100) + '%'], ['Ground', KIND_OF_GROUND[d[11]]]] : [])]);
+  facts('body', [['Cells', whole(a[o + A.size])], ['Levels', String(a[o + A.depth])], ['Energy', Math.round(a[o + A.energy] * 100) + '%'], ['Age in ticks', whole(a[o + A.age])], ['Young', whole(a[o + A.young])], ['Of its kind', whole(kin.get(a[o + A.kind])?.count ?? 1)], ...(mind.genes.acts.some(g => g.feed > .3) && d[10] > 0 ? [['Gets food open', Math.round(d[10] * 100) + '%'], ['Ground', KIND_OF_GROUND[d[11]]]] : []), ...(a[o + A.flags] & 16 ? [] : [['To find out', Math.round(d[12] * 100) + '%']])]);
   $('here').hidden = !mind.genes.acts.some(g => g.feed > .3);
   $('here').innerHTML = `Food here opens along${hold(Math.round(s[LOCKS + d[11]] * 60) / 60)}. It cannot see that, and has to find out by trying.`;
   const eaten = mind.genes.meals, all = eaten.reduce((x, y) => x + y, 0);
@@ -337,12 +337,13 @@ function panel(force) {
   $('split').children[0].style.flex = cx + .001; $('split').children[1].style.flex = un + .001;
   $('split').title = `Complexity ${cx.toFixed(1)}, inaccuracy ${un.toFixed(1)} nats`;
   $('next').textContent = d[8] < 1 ? '' : `A candidate for level ${levels.length + 1} is listening. It joins the body at +6 nats of evidence and has ${d[7] < 0 ? '−' : '+'}${Math.abs(d[7]).toFixed(1)}.`;
-  const least = Math.min(...[...$('acts').children].map((_, u) => d[16 + 6 * u]));
+  const least = Math.min(...[...$('acts').children].map((_, u) => d[17 + 7 * u]));
   [...$('acts').children].forEach((e, u) => {
-    const q = d.subarray(12 + 6 * u, 18 + 6 * u);
-    if (q.length < 6) return;
+    const q = d.subarray(13 + 7 * u, 20 + 7 * u);
+    if (q.length < 7) return;
     e.classList.toggle('now', a[o + A.action] === u);
-    e.children[1].firstChild.style.width = clamp(q[5] * 100, 0, 100) + '%';
+    const sober = Math.min(q[5], q[6]);
+    e.children[1].firstChild.style.width = clamp(sober * 100, 0, 100) + '%'; e.children[1].lastChild.style.width = clamp((q[5] - sober) * 100, 0, 100) + '%';
     const more = q[4] - least;
     e.children[2].textContent = more < .05 ? 'least' : '+' + (more < 9.95 ? more.toFixed(1) : whole(more));
   });

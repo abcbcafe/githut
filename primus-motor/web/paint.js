@@ -447,7 +447,8 @@ function cord(p, to, [u, v], r, hue, plain) {
   const dx = X - ax, dy = Y - ay, L = Math.hypot(dx, dy);
   if (L > .05 && L < 14) lash(ax, ay, Math.atan2(dy, dx), L, r, r * .8, 0, .12 * Math.min(1, L), clock * 2.3, 3.1, hue, 0, plain);
 }
-/* Sense organs sit on whatever sticks out furthest their way. Hairs feel about; eyes follow what is near. */
+/* Sense organs sit on whatever sticks out furthest their way. Hairs feel about; eyes follow what is near, and
+   widen when it does something only to find out. */
 function feel(p, hue, plain, hurt, z, top) {
   const a = p.a, o = p.o, rim = p.skin.rim;
   if (a !== view.agents && !p.organs) return;
@@ -466,7 +467,7 @@ function feel(p, hue, plain, hurt, z, top) {
       const light = kind === LIGHT; place(p, x - .12 * u, y - .12 * v);
       let to = p.h + .5 * Math.sin(clock * .6 + p.id);
       if (!light && p.mark && !p.mark.dead) to = Math.atan2(near(p.mark.y - Y, H), near(p.mark.x - X, W));
-      layer = top - 3e-4; put(X, Y, (light ? .12 : .18) * z, 7, hue, light ? 0 : 1, 0, plain, 1, to, p.blink > 0 ? Math.sin(PI * Math.min(1, p.blink)) : 0); layer = top;
+      layer = top - 3e-4; put(X, Y, (light ? .12 : .18) * (1 + .5 * p.wide) * z, 7, hue, light ? 0 : 1, 0, plain, 1, to, p.blink > 0 ? Math.sin(PI * Math.min(1, p.blink)) : 0); layer = top;
     }
   }));
 }

@@ -2,24 +2,24 @@
    wasm step -> pm_snapshot -> flat f32 buffers -> puppets that move (life.js) -> light on water (paint.js), and
    pm_inspect -> the panel and the drawing inside one body (app.js).
    The strides are the contract with src/web.rs. build.sh puts the parts together in one block. */
-const W = 288, H = 192, DAY = 900, AGENT = 50, LIMB = 6, CELL = 10, KIN = 20, EXTRA = 7;
+const W = 288, H = 192, DAY = 900, AGENT = 51, LIMB = 6, CELL = 10, KIN = 20, EXTRA = 7;
 const TICKS_PER_SECOND = 8, INSIDE = 45, NEAREST = 190;
 const A = {id: 0, x: 1, y: 2, h: 3, px: 4, py: 5, ph: 6, r: 7, hue: 8, energy: 9, size: 10, depth: 11, F: 12,
   action: 13, from: 14, count: 15, flags: 16, gen: 17, kind: 18, age: 19, now: 20, parent: 21, states: 22,
   leaf: 23, shell: 24, spine: 25, bite: 26, mouth: 27, go: 28, organ: 29, organs: 30, young: 31,
   reach: 32, width: 33, root: 34, loose: 35, bands: 36, dye: 37, tie: 38, slot: 39, arms: 40, limb: 41, limbs: 42,
-  feeding: 43, biting: 44, meals: 45};
+  feeding: 43, biting: 44, meals: 45, whim: 50};
 /* Senses by number, as in src/genome.rs. */
 const TASTE = 0, SCENT = 1, WHIFF = 2, BODY = 3, BULK = 4, LIGHT = 5, GUT = 6, WARM = 7, FLOW = 8, WALL = 9, PAIN = 10, CLOCK = 11, COAT = 12;
 /* Kinds of ground, and where among the world statistics the grips that open their food begin. */
-const COATS = 6, LOCKS = 14, KIND_OF_GROUND = 'ABCDEF';
+const COATS = 6, LOCKS = 14, CURIOUS = 20, KIND_OF_GROUND = 'ABCDEF';
 /* Single-number genes: name, size of ten mutations, and how they vary (1 by a factor, 0 by an amount). */
 const TRAITS = [['colour', .15, 0], ['leaf', .4, 0], ['shell', .4, 0], ['spines', .4, 0], ['jaw', .4, 0], ['preferred warmth', .3, 0], ['hardiness', .8, 1],
   ['cells before breeding', .8, 1], ['young at a time', 1, 1], ['energy per child', .6, 1], ['beliefs passed on', 1, 1], ['ticks between broods', 1, 1],
   ['gene mixing', .5, 0], ['mutation rate', 1, 1], ['openness to new sequels', 1, 1], ['readiness to grow', 1.5, 1], ['expected energy', .2, 1],
   ['tolerance of hunger', .6, 1], ['impatience', .8, 1], ['decisiveness', .8, 1],
   ['hold on the ground', .4, 0], ['how far young are thrown', 1, 1], ['young that stay attached', .4, 0], ['space between cells', .25, 1], ['stripes', 2, 0], ['stripe colour', .3, 0],
-  ['ticks until it doubts what it knows', 1.2, 1], ['wonder about places', .4, 0]];
+  ['ticks until it doubts what it knows', 1.2, 1], ['wonder about places', .4, 0], ['curiosity', 1.2, 1]];
 const FOOD = [['algae', .36], ['detritus', .17], ['mats', .57]], MEALS = ['algae', 'detritus', 'mats', 'flesh', 'light'];
 const $ = id => document.getElementById(id);
 const calm = matchMedia('(prefers-reduced-motion: reduce)');

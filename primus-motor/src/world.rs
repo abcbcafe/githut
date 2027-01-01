@@ -289,6 +289,8 @@ pub struct World {
     next_id: u32,
     next_species: u32,
     pub tally: Tally,
+    /// Who was hurt on the last tick, and by whom. For drawing.
+    pub bites: Vec<[u32; 2]>,
     /// Which body was last seen on each patch of ground, and in which count.
     trod: Vec<(u32, u32)>,
     count: u32,
@@ -310,6 +312,7 @@ impl World {
             next_id: 1,
             next_species: 1,
             tally: Tally::default(),
+            bites: Vec::new(),
             trod: vec![(0, 0); W * H],
             count: 0,
             moment: Vec::new(),
@@ -541,6 +544,7 @@ impl World {
         self.think_some(usize::MAX);
         self.moment.clear();
         self.decided = 0;
+        self.bites.clear();
 
         // 2. The place goes on, and acts meet it.
         for a in &self.agents {
@@ -701,6 +705,11 @@ impl World {
         a.energy -= hurt;
         a.bitten += hurt;
         let (x, y) = (a.x, a.y);
+        let (biter, prey) = (a.id, self.agents[j].id);
+        self.bites.push([prey, biter]);
+        if hurt > 0.0 {
+            self.bites.push([biter, prey]);
+        }
         self.place.drop_food(1, x, y, 1.0, (EGESTED * (taken - eaten) + hurt) / 4.0);
     }
 

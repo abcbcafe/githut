@@ -9,10 +9,11 @@ use crate::context::Level;
 use crate::genome::*;
 use crate::mind::*;
 use crate::place::*;
+use crate::skin::{Skin, RIM};
 use crate::world::*;
 use std::cell::RefCell;
 
-pub const AGENT: usize = 43;
+pub const AGENT: usize = 50;
 pub const LIMB: usize = 6;
 pub const CELL: usize = 10;
 pub const SPECIES_ROW: usize = 20;
@@ -36,6 +37,11 @@ struct Buffers {
     levels: Vec<f32>,
     ground: Vec<u8>,
     water: Vec<u8>,
+    skin: Skin,
+    frame: Vec<f32>,
+    /// Bites since the last snapshot but one, and since the last: who was hurt, and by whom.
+    bites: Vec<f32>,
+    bitten: Vec<f32>,
 }
 
 struct App {
@@ -91,7 +97,10 @@ pub extern "C" fn pm_think(minds: u32) -> bool {
 
 #[no_mangle]
 pub extern "C" fn pm_step() {
-    with(|a| a.world.step())
+    with(|a| {
+        a.world.step();
+        a.out.bitten.extend(a.world.bites.iter().flatten().map(|&id| id as f32));
+    })
 }
 
 /// 0 sunlight, 1 curiosity, 2 growth, 3 breeding, 4 mutation, 5 how many this machine can carry.
@@ -144,8 +153,10 @@ pub extern "C" fn pm_rock(x: f32, y: f32) -> u32 {
 pub extern "C" fn pm_snapshot() {
     with(|app| {
         let App { world: w, out } = app;
-        let Buffers { agents, cells, organs, limbs, species, stats, ground, water, .. } = out;
+        let Buffers { agents, cells, organs, limbs, species, stats, ground, water, bites, bitten, .. } = out;
         let now = w.tick();
+        bites.clear();
+        bites.append(bitten);
         agents.clear();
         cells.clear();
         organs.clear();
@@ -236,7 +247,11 @@ pub extern "C" fn pm_snapshot() {
                 g.shoots[0].fold.round() as f32,
                 first_limb,
                 m.skeleton.lines.len() as f32,
+                // What it is trying to do with its mouth.
+                act.feed as f32,
+                act.bite as f32,
             ]);
+            agents.extend(a.meals.map(|m| m as f32));
         }
 
         species.clear();
@@ -286,6 +301,33 @@ pub extern "C" fn pm_snapshot() {
             w.agents.iter().map(|a| a.mind.genome.senses.len() as f32).sum::<f32>() / n,
         ]);
         stats.extend(p.locks.map(|l| l as f32));
+    })
+}
+
+/// Wrap a membrane around a body as it was at the last snapshot: buffer 10 gets its depth, 11 its
+/// outline, 12 its size in points, where the first point is and the distance between them.
+#[no_mangle]
+pub extern "C" fn pm_skin(index: u32) -> u32 {
+    with(|app| {
+        let out = &mut app.out;
+        let Some(a) = out.agents.chunks_exact(AGENT).nth(index as usize) else { return 0 };
+        let (from, n, states, loose) = (a[14] as usize, a[15], a[22], a[35]);
+        // Contexts are tissue too: a body that carries them is swollen.
+        let flesh = 0.2 * (n / states.max(1.0)).sqrt().min(1.15) + 0.3 * (loose - 1.0) + 0.07 + 0.13 * a[24];
+        let mut discs: Vec<_> = (out.cells.chunks_exact(CELL).skip(from).take(states as usize))
+            .map(|c| [c[0], c[1], 0.3 * (0.35 + c[9] / 12.0).min(1.0) + flesh])
+            .collect();
+        if discs.is_empty() {
+            discs.push([0.0, 0.0, 0.57]);
+        }
+        let rind = 0.17 + 0.13 * a[24];
+        let cones: Vec<_> = (out.limbs.chunks_exact(LIMB).skip(a[41] as usize).take(a[42] as usize))
+            .map(|l| [l[0], l[1], l[2], l[3], rind + 0.5 * l[4].min(0.9), rind + 0.5 * l[5].min(0.9)])
+            .collect();
+        out.skin = Skin::around(&discs, &cones);
+        let s = &out.skin;
+        out.frame = vec![s.wide as f32, s.high as f32, s.x0, s.y0, s.step, (s.rim.len() / RIM) as f32];
+        1
     })
 }
 
@@ -353,7 +395,7 @@ pub extern "C" fn pm_inspect(id: u32) -> u32 {
 }
 
 /// 0 agents, 1 cells, 2 world statistics, 3 detail, 4 receptive fields, 5 cells per level,
-/// 6 species, 7 genome of the inspected agent, 8 organs, 9 limbs.
+/// 6 species, 7 genome of the inspected agent, 8 organs, 9 limbs, 10 to 12 the last skin, 13 bites.
 #[no_mangle]
 pub extern "C" fn pm_ptr(which: u32) -> *const f32 {
     APP.with(|a| {
@@ -398,7 +440,11 @@ fn buffer(b: &Buffers, which: u32) -> &[f32] {
         6 => &b.species,
         7 => &b.genome,
         8 => &b.organs,
-        _ => &b.limbs,
+        9 => &b.limbs,
+        10 => &b.skin.depth,
+        11 => &b.skin.rim,
+        12 => &b.frame,
+        _ => &b.bites,
     }
 }
 
@@ -429,7 +475,37 @@ mod tests {
         assert_eq!(pm_len(3), 12 + acts * 6);
         assert_eq!(pm_len(4), cells * (senses + FIELD_TAIL));
         assert_eq!(pm_inspect(u32::MAX), 0);
+        // Every living body gets a skin that covers the middle of each of its cells.
+        for i in 0..pm_len(0) / AGENT {
+            assert_eq!(pm_skin(i as u32), 1);
+            with(|a| {
+                let (row, skin) = (&a.out.agents[i * AGENT..], &a.out.skin);
+                assert_eq!(skin.depth.len(), (a.out.frame[0] * a.out.frame[1]) as usize);
+                assert!(!skin.rim.is_empty() && skin.rim.len() % RIM == 0);
+                for c in a.out.cells.chunks(CELL).skip(row[14] as usize).take(row[22] as usize) {
+                    assert!(skin.at(c[0], c[1]) > 0.1, "a cell at depth {}", skin.at(c[0], c[1]));
+                }
+            });
+        }
+        assert_eq!(pm_skin(u32::MAX), 0);
         assert_eq!(with(|a| (a.out.ground.len(), a.out.water.len())), (4 * W * H, 4 * W * H));
+    }
+
+    #[test]
+    fn the_page_hears_of_every_kill() {
+        pm_new(7, 44, 1);
+        let (mut eaten, mut named) = (0, 0);
+        for _ in 0..900 {
+            let before: Vec<u32> = with(|a| a.world.agents.iter().map(|a| a.id).collect());
+            pm_step();
+            pm_snapshot();
+            with(|a| {
+                let gone = |id: &&u32| !a.world.agents.iter().any(|b| b.id == **id);
+                named += before.iter().filter(gone).filter(|&&id| a.out.bites.chunks(2).any(|b| b[0] == id as f32)).count();
+                eaten = a.world.tally.eaten as usize;
+            });
+        }
+        assert!(eaten > 10 && named == eaten, "{named} of {eaten}");
     }
 
     #[test]

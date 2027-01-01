@@ -25,7 +25,7 @@ To build it yourself on Arch:
 ```sh
 sudo pacman -S --needed rustup && rustup default stable
 ./build.sh                                   # writes dist/index.html
-cargo test --release                         # 40 tests, about 30 seconds
+cargo test --release                         # 45 tests, about 40 seconds
 cargo run --release --bin lab -- controls 3000
 ```
 
@@ -44,8 +44,10 @@ cells.
 
 | What is needed | Comes from | File |
 |---|---|---|
-| Pixels | instanced discs for bodies, one shader for the terrain | `web/app.js` |
-| Buffers | positions, beliefs, genes, species and terrain, copied out once per frame | `src/web.rs` |
+| Pixels | lit, see-through skins that bend, hairs, organs, and one shader for the terrain | `web/paint.js` |
+| Movement between ticks | a puppet per organism that remembers its momentum and what just happened to it | `web/life.js` |
+| Outlines and how deep each point of a body lies under its surface | distance to the nearest cell or limb, smoothed | `src/skin.rs` |
+| Buffers | positions, beliefs, genes, species, bites and terrain, copied out once per frame | `src/web.rs` |
 | Positions in the body | a skeleton grown from the genes, and cells that settle along it | `src/body.rs` |
 | Beliefs | the posterior over hidden states, given sensation and last action | `src/mind.rs` |
 | Hidden states | grown, divided and fused by comparing model evidence | `src/mind.rs` |
@@ -54,6 +56,9 @@ cells.
 | Which sensations and actions there are | a genome: four lists of genes and twenty-eight numbers | `src/genome.rs` |
 | Sensations and energy | bodies, metabolism, heredity and species; nothing about minds | `src/world.rs` |
 | What there is to sense and eat | light, currents, rock, vents, scents, three foods and their grain | `src/place.rs` |
+
+The panel, the controls and the view inside a body are in `web/app.js`; names, colours and the contract
+with the buffers in `web/base.js`.
 
 One tick, forwards: `world` senses → `perceive` (infer, maybe grow, learn) → `divide` → `reduce` →
 `act` → `world` moves, feeds, burns energy.
@@ -483,8 +488,9 @@ What to hold against these numbers:
 - A mind has no sense that tells kin from prey. It only finds that some bodies do not taste of
   anything and cannot be bitten.
 - What a hunter leaves of its prey counts as detritus, also when it eats that itself.
-- Bodies are stiff as far as the world is concerned. The swimming waves and the beating bells are
-  only drawn.
+- Bodies are stiff as far as the world is concerned, and eight times a second they are put somewhere
+  else. What happens on the screen in between is animation, and some of it says something and some does
+  not. See "What the movement means".
 - Rock pushes back at the cells, not at bare limbs, and pushes from two sides cancel. So the arms of a
   large star can overlap a thin reef.
 - A skeleton stops branching at 240 straight pieces, for the computer's sake.
@@ -494,10 +500,34 @@ What to hold against these numbers:
   comes from, and which of its formulations is the right one, is still argued about (Millidge et al.
   and Champion et al. below).
 
+## What the movement means
+
+The simulation is the same with or without the drawing. These come from it:
+
+| On the screen | In the simulation |
+|---|---|
+| The head turns first and the body follows | the heading changed |
+| A quicker, wider stroke | the action it chose takes more effort |
+| The mouth opens; the jaws open and snap | it is trying to feed; it is trying to bite |
+| Crumbs stream into the mouth, then a lump of that colour travels from cell to cell | it got something, and what |
+| Red, and a flinch | it was bitten on this tick |
+| Pale and thin | it is short of energy |
+| Light running from cell to cell | its belief about the situation it is in |
+| A small body pinched off on a thread | a birth |
+| Coming apart slowly; torn towards a mouth | it starved; it was eaten, and by whom |
+
+These are only for the eye: the bending itself, hairs and cilia, blinking and where the eyes look, the
+bubble that fills and empties, grains streaming under the skin, a resting body looking about, specks
+pushed aside by swimmers, and the drift of light over the shallows. Nothing moves that way if the system asks
+for reduced motion. The drawing runs about a tick behind the world.
+
+A page that finds its graphics card too slow draws fewer pixels.
+
 ## Reading the Rust
 
 If you come from Java or Python, this order works: `math.rs` (plain structs and functions) →
-`forward.rs` (one small learner with its test) → `genome.rs` (enums, structs, iterators) →
+`skin.rs` (slices, closures and loops; it uses nothing else in the crate) → `forward.rs` (one small
+learner with its test) → `genome.rs` (enums, structs, iterators) →
 `body.rs` (geometry, closures) → `world.rs` (`step` and `think` are the main loop) →
 `mind.rs` (`perceive`, then `divide` and `reduce`) → `plan.rs` → `context.rs`.
 

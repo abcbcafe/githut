@@ -13,7 +13,10 @@ awk -v wasm="$wasm" '
     printf "<script>const WASM_BASE64=\""
     cmd = "base64 -w0 " wasm; while ((cmd | getline line) > 0) printf "%s", line
     print "\";</script>"
-    print "<script>"; while ((getline line < "web/app.js") > 0) print line; print "</script>"; next
+    print "<script>{\n\047use strict\047;"
+    n = split("base life paint app", part, " ")
+    for (i = 1; i <= n; i++) while ((getline line < ("web/" part[i] ".js")) > 0) print line
+    print "}</script>"; next
   }
   { print }' web/index.html > dist/index.html
 echo "dist/index.html: $(wc -c < dist/index.html) bytes, wasm $(wc -c < "$wasm")"

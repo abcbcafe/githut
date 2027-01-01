@@ -1,446 +1,22 @@
-{
-'use strict';
-/* The page. Data flows one way:
-   wasm step -> pm_snapshot -> flat f32 buffers -> instances -> pixels, and
-   pm_inspect -> the panel and the drawing inside one body.
-   The strides are the contract with src/web.rs. */
-const W = 288, H = 192, DAY = 900, AGENT = 43, LIMB = 6, CELL = 10, KIN = 20, EXTRA = 7;
-const TICKS_PER_SECOND = 8, INSIDE = 45, NEAREST = 190;
-const A = {id: 0, x: 1, y: 2, h: 3, px: 4, py: 5, ph: 6, r: 7, hue: 8, energy: 9, size: 10, depth: 11, F: 12,
-  action: 13, from: 14, count: 15, flags: 16, gen: 17, kind: 18, age: 19, now: 20, parent: 21, states: 22,
-  leaf: 23, shell: 24, spine: 25, bite: 26, mouth: 27, go: 28, organ: 29, organs: 30, young: 31,
-  reach: 32, width: 33, root: 34, loose: 35, bands: 36, dye: 37, tie: 38, slot: 39, arms: 40, limb: 41, limbs: 42};
-/* Senses by number, as in src/genome.rs. */
-const TASTE = 0, SCENT = 1, WHIFF = 2, BODY = 3, BULK = 4, LIGHT = 5, GUT = 6, WARM = 7, FLOW = 8, WALL = 9, PAIN = 10, CLOCK = 11, COAT = 12;
-/* Kinds of ground, and where among the world statistics the grips that open their food begin. */
-const COATS = 6, LOCKS = 14, KIND_OF_GROUND = 'ABCDEF';
-/* Single-number genes: name, size of ten mutations, and how they vary (1 by a factor, 0 by an amount). */
-const TRAITS = [['colour', .15, 0], ['leaf', .4, 0], ['shell', .4, 0], ['spines', .4, 0], ['jaw', .4, 0], ['preferred warmth', .3, 0], ['hardiness', .8, 1],
-  ['cells before breeding', .8, 1], ['young at a time', 1, 1], ['energy per child', .6, 1], ['beliefs passed on', 1, 1], ['ticks between broods', 1, 1],
-  ['gene mixing', .5, 0], ['mutation rate', 1, 1], ['openness to new sequels', 1, 1], ['readiness to grow', 1.5, 1], ['expected energy', .2, 1],
-  ['tolerance of hunger', .6, 1], ['impatience', .8, 1], ['decisiveness', .8, 1],
-  ['hold on the ground', .4, 0], ['how far young are thrown', 1, 1], ['young that stay attached', .4, 0], ['space between cells', .25, 1], ['stripes', 2, 0], ['stripe colour', .3, 0],
-  ['ticks until it doubts what it knows', 1.2, 1], ['wonder about places', .4, 0]];
-const FOOD = [['algae', .36], ['detritus', .17], ['mats', .57]], MEALS = ['algae', 'detritus', 'mats', 'flesh', 'light'];
-const $ = id => document.getElementById(id);
-const calm = matchMedia('(prefers-reduced-motion: reduce)');
-const mod = (v, m) => ((v % m) + m) % m;
-const near = (d, m) => d - m * Math.round(d / m);
-const mix = (a, b, t) => a + (b - a) * t;
-const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-
-/* ---------- the simulator ---------- */
-let sim, view = {}, seed = 7;
-const bytes = Uint8Array.from(atob(WASM_BASE64), c => c.charCodeAt(0));
-const buffer = k => new Float32Array(sim.memory.buffer, sim.pm_ptr(k), sim.pm_len(k));
-function snapshot() {
-  sim.pm_snapshot();
-  view.agents = buffer(0).slice();
-  view.cells = buffer(1).slice();
-  view.stats = buffer(2).slice();
-  view.organs = buffer(8).slice();
-  view.limbs = buffer(9).slice();
-  view.species = buffer(6).slice();
-  view.ground = new Uint8Array(sim.memory.buffer, sim.pm_ground(), W * H * 4).slice();
-  view.water = new Uint8Array(sim.memory.buffer, sim.pm_water(), W * H * 4).slice();
-  view.coat = new Uint8Array(sim.memory.buffer, sim.pm_coat(), W * H).slice();
-  view.n = view.agents.length / AGENT;
-  view.at = new Map();
-  for (let i = 0; i < view.n; i++) view.at.set(view.agents[i * AGENT], i * AGENT);
-}
-const tick = () => view.stats[0];
-
-/* ---------- names ---------- */
-const dice = n => { let s = (n + 1) * 2654435761 >>> 0; return k => { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s % k; }; };
-const pick = (r, list) => list[r(list.length)];
-const HEAD = 'Vor Lim Pal Nem Cor Tel Mir Osc Ryn Hal Sel Dor Fus Ael Pher Gly Tham Ver Bal Cym'.split(' ');
-const MID = 'i o a u e ar in ol ur'.split(' '), TAIL = 'na ra la mia sta tis dra nella phora cula'.split(' ');
-const KIND = 'lutea vagans minor pigra errans curva tenax dulcis obscura lenta velox parva mira cauta serena avida patula fusca gracilis robusta profunda litoralis nocturna spinosa rapax sessilis palustris hirsuta nitida ferox'.split(' ');
-/* Every species keeps the genus of the one it came from; the first of a line founds the genus. */
-const kin = new Map();
-function nameOf(id) {
-  let root = id;
-  for (let i = 0; i < 99 && kin.get(root)?.parent; i++) root = kin.get(root).parent;
-  const g = dice(root * 7 + seed), k = dice(id * 13 + seed + 5);
-  return pick(g, HEAD) + pick(g, MID) + pick(g, TAIL) + ' ' + pick(k, KIND);
-}
-
-/* ---------- colour ---------- */
-const probe = document.createElement('i');
-probe.hidden = true;
-document.body.append(probe);
-let tone = {}, dark = false;
-function readTheme() {
-  const get = v => { probe.style.color = v; return getComputedStyle(probe).color.match(/[\d.]+/g).slice(0, 3).map(Number); };
-  for (const k of ['slide', 'sheet', 'ink', 'soft', 'line', 'stain', 'violet', 'alga', 'rot', 'mat', 'rock', 'deep', 'warm']) tone[k] = get(`var(--${k})`);
-  dark = tone.slide[0] < 128;
-  tone.lit = dark ? [255, 224, 138] : [200, 0, 62];
-}
-const css = (c, a = 1) => `rgb(${c[0]} ${c[1]} ${c[2]} / ${a})`;
-/* The chemistry wheel is the colour wheel. */
-const wheel = (at, a = 1) => `oklch(${dark ? .76 : .55} .13 ${25 + 360 * at} / ${a})`;
-
-/* ---------- drawing the world ---------- */
-const stage = $('stage'), glc = $('gl'), ink = $('ink'), pen = ink.getContext('2d');
-const gl = glc.getContext('webgl2', {antialias: false, alpha: false});
-let field, bodies, dpr = 1, vw = 1, vh = 1;
-const cam = {x: W / 2, y: H / 2, s: 9, tx: W / 2, ty: H / 2, ts: 9, follow: true};
-
-const SUN = `float sun(float x){ return .5-.5*cos(6.28318*(day+x/${W}.)); }`;
-const FIELD_FRAG = `#version 300 es
-precision highp float;
-uniform vec2 cam, half_; uniform float scale, day, dark;
-uniform vec3 slide, alga, rot, mat_, rock, deep, warm; uniform sampler2D ground, water, coat; uniform vec2 grain[6];
-out vec4 o;
-${SUN}
-vec3 hash(vec2 p){ vec3 q=fract(vec3(p.xyx)*vec3(.1031,.1030,.0973)); q+=dot(q,q.yxz+33.33); return fract((q.xxy+q.yzz)*q.zyx); }
-void main(){
-  vec2 at=(gl_FragCoord.xy-half_)/scale, w=cam+at;
-  const vec2 size=vec2(${W}.,${H}.);
-  vec4 n=texture(ground,w/size), q=texture(water,w/size);
-  bool night=dark>.5;
-  /* Water: deeper is darker, warm water glows. */
-  vec3 c=mix(slide,deep,smoothstep(.25,.95,q.r)*.85);
-  c=mix(c,warm,smoothstep(.5,.95,q.g)*(night?.55:.5));
-  c=mix(c,mix(c,alga,night?.34:.36),smoothstep(0.,.9,n.r));
-  c=mix(c,mix(c,mat_,.34),smoothstep(.1,.9,n.b));
-  /* Food as grains, one of each kind per half unit. */
-  const float g=.5;
-  vec2 cell=floor(w/g);
-  float a1=0., a2=0., a3=0., core=0.;
-  /* Everything that grows on one kind of ground runs along one grain: the grip that opens it. */
-  for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++){
-    vec2 k=cell+vec2(x,y);
-    vec3 h=hash(mod(k,size/g));
-    vec2 p=(k+.5+(h.xy-.5)*.7)*g;
-    vec4 have=texture(ground,p/size);
-    vec2 v=grain[int(texture(coat,p/size).r*255.+.5)%6], b=vec2(dot(w-p,v),v.x*(w-p).y-v.y*(w-p).x);
-    float r=g*.62*sqrt(max(0.,have.r-.18*h.z))*mix(.55,1.,h.z);
-    float d=length(b*vec2(.62,1.5)), a=clamp((r-d)*scale+.5,0.,1.)*step(.02,r);
-    a1=max(a1,a*mix(.45,.95,h.z));
-    core=max(core,a*smoothstep(.75,.35,d/max(r,.001))*step(6.,r*scale));
-    /* Detritus: slivers lying roughly along the grain. */
-    vec2 e=b-(h.yz-.5)*.3; float t=(h.x-.5)*.9; e=vec2(e.x*cos(t)+e.y*sin(t),e.y*cos(t)-e.x*sin(t));
-    float z=g*.6*sqrt(max(0.,have.g-.05-.25*h.y));
-    a2=max(a2,clamp((z-length(e*vec2(.75,2.4)))*scale+.5,0.,1.)*step(.02,z)*.8);
-    /* Mats: filaments combed along it. */
-    vec2 f=b; float m=sqrt(max(0.,have.b-.1*h.x));
-    a3=max(a3,clamp((.085*m-abs(f.y+.12*sin(f.x*3.+h.z*6.)))*scale+.5,0.,1.)*clamp((.75*m*g*1.6-abs(f.x))*scale+.5,0.,1.)*step(.1,m));
-  }
-  vec3 leaf=night?alga*.86:alga;
-  c=mix(c,leaf,a1*.6);
-  c=mix(c,night?leaf*1.15:leaf*.72,core*.5);
-  c=mix(c,mat_,a3*.8);
-  c=mix(c,rot,a2*.85);
-  /* Rock, with a lit rim. */
-  float edge=(n.a-.5)*10., inside=clamp((.45-edge)*scale+.5,0.,1.);
-  vec3 h=hash(mod(floor(w*2.2),size*2.2));
-  vec3 stone=rock*mix(.92,1.06,step(.5,h.x))*mix(1.,night?.72:.82,smoothstep(.2,-.45,edge));
-  c=mix(c,c*(night?.7:.86),clamp(1.4-edge,0.,1.)*(1.-inside));
-  c=mix(c,mix(rock*(night?1.35:.72),stone,clamp((.3-edge)*scale*.7,0.,1.)),inside);
-  /* Daylight goes round. */
-  float light=sun(w.x);
-  c*=mix(night?vec3(.60,.60,.80):vec3(.76,.72,.90),vec3(1),light);
-  c*=1.-(night?.16:.06)*smoothstep(.55,1.15,length((gl_FragCoord.xy-half_)/half_)*.8);
-  o=vec4(c,1);
-}`;
-const BODY_VERT = `#version 300 es
-precision highp float;
-in vec2 corner; in vec4 place, look;
-uniform vec2 cam, half_; uniform float scale, day;
-out vec2 uv; out float rpx; flat out vec4 v; flat out float kind, light;
-${SUN}
-void main(){
-  light=sun(place.x);
-  kind=place.w; v=look; rpx=place.z*scale; uv=corner*(1.+1.5/max(rpx,.5));
-  gl_Position=vec4((place.xy-cam+uv*place.z)*scale/half_,0,1);
-}`;
-const BODY_FRAG = `#version 300 es
-precision highp float;
-in vec2 uv; in float rpx; flat in vec4 v; flat in float kind, light;
-uniform float dark; uniform vec3 lit;
-out vec4 o;
-vec3 lch(float L,float C,float turn){
-  float h=turn*6.28318, a=C*cos(h), b=C*sin(h);
-  vec3 m=vec3(L+.3963377774*a+.2158037573*b,L-.1055613458*a-.0638541728*b,L-.0894841775*a-1.2914855480*b); m=m*m*m;
-  vec3 r=mat3(4.0767416621,-1.2684380046,-.0041960863,-3.3077115913,2.6097574011,-.7034186147,.2309699292,-.3413193965,1.7076147010)*m;
-  r=clamp(r,0.,1.); return mix(12.92*r,1.055*pow(r,vec3(1./2.4))-.055,step(.0031308,r));
-}
-void main(){
-  /* v: place on the wheel, belief or alarm, value or armour or leaf, plainness (dice rollers are unstained) */
-  float d=length(uv), a=clamp((1.-d)*rpx+.5,0.,1.);
-  float turn=(25.+360.*v.x)/360., C=1.-.85*v.w;
-  bool night=dark>.5;
-  vec3 rim=night?lch(.80,.11*C,turn):lch(.43,.13*C,turn);
-  vec3 plasm=night?lch(.36,.08*C,turn):lch(.86,.07*C,turn);
-  vec3 c;
-  if(kind<.5) c=mix(rim*(night?1.-.35*v.z:1.-.55*v.z),vec3(.86,.05,.10),v.y);
-  else if(kind<1.5){ c=mix(plasm,night?lch(.45,.10,.43):lch(.80,.13,.40),v.z*.75*(1.-.6*v.y)); c=mix(c,night?lch(.52,.12*C,turn):lch(.72,.13*C,turn),v.y*.8); }
-  else if(kind<2.5){
-    float good=v.z*.5+.5;
-    vec3 body=night?lch(mix(.27,.80,good),.10*C,turn):lch(mix(.58,.985,good),mix(.12,.018,good)*C,turn);
-    vec3 wall=night?lch(mix(.44,.92,good),.09*C,turn):lch(mix(.42,.66,good),.13*C,turn);
-    float edge=clamp((d-1.)*rpx+max(1.,rpx*.07)+.5,0.,1.);
-    c=mix(body,wall,edge*smoothstep(1.5,4.,rpx)*.85);
-    float nr=mix(.30,.50,v.y), n=clamp((nr-d)*rpx+.5,0.,1.);
-    c=mix(c,mix(wall,lit,smoothstep(.02,.35,v.y)),n*smoothstep(1.5,5.,rpx)*mix(.75,1.,v.y));
-    c=mix(c,lit,v.y*(1.-smoothstep(3.,9.,rpx)));
-  }
-  else if(kind<3.5){
-    /* A context in force is a ring around its cells; the others are granules in the plasm. */
-    float on=smoothstep(.05,.3,v.y), ring=clamp((d-1.)*rpx+max(1.4,rpx*.045)+.5,0.,1.);
-    c=mix(night?lch(.72,.10*C,turn):lch(.50,.13*C,turn),lit,on);
-    a*=mix(.8,mix(.10,.95,ring),on)*smoothstep(1.,2.5,rpx);
-  }
-  else if(kind<4.5){ a=pow(max(0.,1.-d),1.6)*v.y*.8; c=lit; }
-  else if(kind<5.5) c=night?lch(.74,.14*C,turn):lch(.52,.14*C,turn);
-  else { c=night?vec3(.95,.85,1.):vec3(.30,.14,.38); a*=v.y; }
-  c*=mix(night?.74:.84,1.,light);
-  o=vec4(c*a,a);
-}`;
-function program(vert, frag) {
-  const p = gl.createProgram();
-  for (const [type, src] of [[gl.VERTEX_SHADER, vert], [gl.FRAGMENT_SHADER, frag]]) {
-    const s = gl.createShader(type);
-    gl.shaderSource(s, src); gl.compileShader(s);
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(s));
-    gl.attachShader(p, s);
-  }
-  gl.linkProgram(p);
-  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(p));
-  const u = {}, count = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
-  for (let i = 0; i < count; i++) { const {name} = gl.getActiveUniform(p, i); u[name] = gl.getUniformLocation(p, name); }
-  return {p, u};
-}
-function setupGL() {
-  field = program(`#version 300 es
-in vec2 corner; void main(){ gl_Position=vec4(corner,0,1); }`, FIELD_FRAG);
-  bodies = program(BODY_VERT, BODY_FRAG);
-  const quad = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, quad);
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-  for (const g of [field, bodies]) {
-    g.vao = gl.createVertexArray();
-    gl.bindVertexArray(g.vao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, quad);
-    const c = gl.getAttribLocation(g.p, 'corner');
-    gl.enableVertexAttribArray(c); gl.vertexAttribPointer(c, 2, gl.FLOAT, false, 0, 0);
-  }
-  bodies.buf = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, bodies.buf);
-  ['place', 'look'].forEach((n, i) => {
-    const l = gl.getAttribLocation(bodies.p, n);
-    gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, 4, gl.FLOAT, false, 32, 16 * i); gl.vertexAttribDivisor(l, 1);
-  });
-  for (const unit of [1, 0]) {
-    gl.activeTexture(gl.TEXTURE0 + unit);
-    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-    for (const [k, v] of [[gl.TEXTURE_WRAP_S, gl.REPEAT], [gl.TEXTURE_WRAP_T, gl.REPEAT], [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, W, H, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-  }
-  gl.activeTexture(gl.TEXTURE2);
-  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-  for (const [k, v] of [[gl.TEXTURE_WRAP_S, gl.REPEAT], [gl.TEXTURE_WRAP_T, gl.REPEAT], [gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
-  painted = -1; laid = -1;
-}
-let painted = -1, laid = -1, worlds = 0, grain = [];
-let inst = new Float32Array(8 * 4096), count = 0;
-function put(x, y, r, kind, hue, p, v, plain) {
-  if ((count + 1) * 8 > inst.length) { const b = new Float32Array(inst.length * 2); b.set(inst); inst = b; }
-  const i = 8 * count++;
-  inst[i] = x; inst[i + 1] = y; inst[i + 2] = r; inst[i + 3] = kind; inst[i + 4] = hue; inst[i + 5] = p; inst[i + 6] = v; inst[i + 7] = plain;
-}
-/* Where an agent is at this moment, between two ticks, in the copy of the torus nearest the camera. */
-function pose(o, t) {
-  const a = view.agents;
-  const x = a[o + A.px] + near(a[o + A.x] - a[o + A.px], W) * t, y = a[o + A.py] + near(a[o + A.y] - a[o + A.py], H) * t;
-  return {x: cam.x + near(x - cam.x, W), y: cam.y + near(y - cam.y, H), h: a[o + A.ph] + near(a[o + A.h] - a[o + A.ph], 2 * Math.PI) * t};
-}
-/* Contexts are tissue too: a body that carries them is swollen, with a little more room between its cells. */
-const swell = o => Math.min(1.15, Math.sqrt(view.agents[o + A.count] / Math.max(1, view.agents[o + A.states])));
-const HAIRS = [SCENT, WARM, FLOW, WALL], EYES = [BODY, BULK, LIGHT];
-/* Bodies bend as they move: slim ones swim in waves, wide ones beat like a bell. For the eye only; the
-   world knows them as stiff. Seen from inside they hold nearly still. */
-function limber(o, clock) {
-  const a = view.agents, k = swell(o), L = a[o + A.reach], wide = a[o + A.width], root = a[o + A.root];
-  const wag = calm.matches ? 0 : clamp(.25 + .5 * a[o + A.go], 0, 2) * (1 - .75 * root) * (cam.s > INSIDE ? .3 : 1), phase = clock * (3 + 4 * wag) + a[o];
-  const wave = .2 * clamp(1.15 - wide, 0, .6) * Math.min(L, 9) * wag, beat = .09 * clamp(wide - 1.05, 0, 1) * wag, q = Math.sin(phase);
-  const bend = (x, y) => { x *= k; y *= k; const u = (L - x) / (2 * L); return [x * (1 - .5 * beat * q), y * (1 + beat * q * u * 2) + wave * u * Math.sin(phase - u * 6)]; };
-  return {bend, wag, phase, k};
-}
-/* The part of a body that sticks out most in a direction. */
-function perch(o, w) {
-  const a = view.agents, c = view.cells, u = Math.cos(w), v = Math.sin(w), from = a[o + A.from];
-  let best = -1e9, at = [0, 0];
-  for (let i = 0; i < a[o + A.states]; i++) { const x = c[(from + i) * CELL], y = c[(from + i) * CELL + 1], m = x * u + y * v - .6 * Math.abs(y * u - x * v); if (m > best) { best = m; at = [x, y]; } }
-  for (let i = 0, k = a[o + A.limb] * LIMB, l = view.limbs; i < a[o + A.limbs]; i++, k += LIMB) { const x = l[k] + l[k + 2], y = l[k + 1] + l[k + 3], m = x * u + y * v - .6 * Math.abs(y * u - x * v) - .2; if (m > best) { best = m; at = [x, y]; } }
-  return at;
-}
-/* Which cells are at the surface and which way is out, found once per tick for the bodies in view. */
-const hides = new Map(); let hided = -1;
-function hide(o) {
-  const a = view.agents, c = view.cells, id = a[o], from = a[o + A.from], n = a[o + A.states], R = (.62 * a[o + A.loose] * 1.55) ** 2;
-  if (hided !== tick()) { hides.clear(); hided = tick(); }
-  let out = hides.get(id);
-  if (out) return out;
-  hides.set(id, out = []);
-  for (let i = 0; i < n; i++) {
-    const x = c[(from + i) * CELL], y = c[(from + i) * CELL + 1]; let u = 0, v = 0;
-    for (let j = 0; j < n; j++) { const dx = x - c[(from + j) * CELL], dy = y - c[(from + j) * CELL + 1], d = dx * dx + dy * dy; if (d < R && j !== i) { const q = Math.sqrt(d) + .01; u += dx / q; v += dy / q; } }
-    const m = Math.hypot(u, v);
-    if (m > 1.1) out.push(i, u / m, v / m); else if (n < 3) out.push(i, Math.cos(i * 3.1 + 1), Math.sin(i * 3.1 + 1));
-  }
-  return out;
-}
-function drawAgent(o, x, y, h, t, clock) {
-  const a = view.agents, c = view.cells, hue = a[o + A.hue], flags = a[o + A.flags], plain = flags & 16 ? 1 : 0, bitten = flags & 4 ? .9 : 0;
-  const ch = Math.cos(h), sh = Math.sin(h), from = a[o + A.from], n = a[o + A.count], R = a[o + A.r], reach = a[o + A.reach];
-  const leaf = a[o + A.leaf], shell = a[o + A.shell], spine = a[o + A.spine], bite = a[o + A.bite], root = a[o + A.root], loose = a[o + A.loose], close = cam.s > 13 || R * cam.s > 26;
-  const {bend, wag, phase, k: k_} = limber(o, clock);
-  const states = a[o + A.states], at = (bx, by, r, kind, u, p, v) => put(x + bx * ch - by * sh, y + bx * sh + by * ch, r, kind, u, p, v, plain);
-  const tight = Math.max(1.4 / cam.s, .07) + .13 * shell;
-  if (!states) { at(0, 0, .5 + tight, 0, hue, 0, shell); at(0, 0, .5, 1, hue, 0, leaf); return; } /* a spore before its first sensation */
-  const body = [];
-  for (let i = 0; i < n; i++) { const k = (from + i) * CELL; body.push(...bend(mix(c[k + 2], c[k], t), mix(c[k + 3], c[k + 1], t))); }
-  /* Limbs go on where there are no cells. Each is a string of overlapping discs that thins towards the tip. */
-  const limbs = [];
-  for (let i = 0, k = a[o + A.limb] * LIMB, l = view.limbs; i < a[o + A.limbs]; i++, k += LIMB) {
-    const m = Math.max(1, Math.ceil(Math.hypot(l[k + 2], l[k + 3]) / Math.max(.05 + .25 * Math.min(.9, l[k + 5]), 2.6 / cam.s)));
-    for (let e = 0; e <= m; e++) { const x = l[k] + l[k + 2] * e / m, y = l[k + 1] + l[k + 3] * e / m; limbs.push(...bend(x, y), .1 + .5 * Math.min(.9, mix(l[k + 4], l[k + 5], e / m)), x, y); }
-  }
-  /* The mouth is as far forward as the body goes near its middle line. */
-  let nose = 0, noseY = 0, rump = 0, rumpY = 0;
-  for (let i = 0; i < states; i++) { const k = (from + i) * CELL, u = body[2 * i], v = body[2 * i + 1]; if (Math.abs(c[k + 1]) < .7) { if (u > nose) { nose = u; noseY = v; } if (u < rump) { rump = u; rumpY = v; } } }
-  for (let i = 0; i < limbs.length; i += 5) if (Math.abs(limbs[i + 4]) < .4) { if (limbs[i] + limbs[i + 2] - .42 > nose) { nose = limbs[i] + limbs[i + 2] - .42; noseY = limbs[i + 1]; } if (limbs[i] + .2 < rump) { rump = limbs[i] + .2; rumpY = limbs[i + 1]; } }
-  /* A cord to the mother, for young that stay attached. */
-  const mother = a[o + A.tie] && view.at.get(a[o + A.tie]);
-  if (mother) {
-    const p = pose(mother, t), [mx, my] = bendOf(mother, clock)(...perch(mother, a[o + A.slot])), X = p.x + mx * Math.cos(p.h) - my * Math.sin(p.h), Y = p.y + mx * Math.sin(p.h) + my * Math.cos(p.h);
-    const dx = near(X - x, W), dy = near(Y - y, H), m = Math.ceil(Math.hypot(dx, dy) * 4);
-    for (const [r, kind] of [[.2 + tight, 0], [.2, 1]]) for (let i = 0; i <= m; i++) put(x + dx * i / m, y + dy * i / m, r, kind, hue, 0, 0, plain);
-  }
-  /* What moves it: a tail behind slim bodies, a fringe of cilia around wide ones. Rooted ones have feet. */
-  if (root < .5 && a[o + A.width] < 1.25) {
-    const beads = Math.round(clamp(R * cam.s * .5 + cam.s * .4, 8, 90)), len = (.9 + R * .9) * (1 - root);
-    for (let i = beads; i > 0; i--) { const u = i / beads; at(rump - .2 - len * u, rumpY + Math.sin(phase - 3.5 - u * 7) * u * (.16 + .13 * R) * (.4 + wag * .6), .05 + (.07 + .015 * R) * (1 - u), 0, hue, bitten, shell); }
-  }
-  if (close) {
-    const edge = hide(o), cover = .3 + .2 * k_ + .3 * (loose - 1);
-    const lash = (i, u, v, L, thick, sway) => { const m = Math.max(3, Math.min(Math.ceil(L / thick * 1.6), Math.round(L * cam.s / 3))); for (let e = 0; e <= m; e++) { const f = e / m, q = cover - .05 + L * f, w = sway * f * f; at(body[2 * i] + u * q - v * w, body[2 * i + 1] + v * q + u * w, thick * (1 - .7 * f), 0, hue, bitten, shell); } };
-    for (let e = 0; e < edge.length; e += 3) {
-      const [i, u, v] = [edge[e], edge[e + 1], edge[e + 2]], id = c[(from + i) * CELL + 8];
-      if (spine > .06) lash(i, u, v, .15 + .8 * spine, .1, 0);
-      if (root > .15) lash(i, u, v, .7 * root, .06, .5 * Math.sin(id * 2.4));
-      else if (a[o + A.width] >= 1.25) lash(i, u, v, .5, .045, .22 * Math.sin(phase * 2 - Math.atan2(v, u) * 3));
-    }
-    /* Sense organs sit on whatever sticks out furthest their way. */
-    const organ = w => { const [p, q] = bend(...perch(o, w)); return [p, q, Math.cos(w), Math.sin(w)]; };
-    const hair = (w, L, tip, tune) => { const [p, q, u, v] = organ(w), m = Math.max(3, Math.min(Math.ceil(L * 30), Math.round(L * cam.s / 3))), sway = .06 * Math.sin(phase * .5 + w); for (let i = 0; i <= m; i++) { const e = i / m, l = cover + L * e; at(p + u * l - v * sway * e * L * 4, q + v * l + u * sway * e * L * 4, .05 * (1 - .65 * e), 0, hue, bitten, shell); } if (tip) { const l = cover + L; at(p + u * l - v * sway * L * 4, q + v * l + u * sway * L * 4, .095, 5, tune, 0, 0); } };
-    for (let i = 0; i < a[o + A.organs]; i++) {
-      const g = (a[o + A.organ] + i) * 4, [kind, angle, tune, far] = view.organs.subarray(g, g + 4), side = Math.abs(near(angle, 2 * Math.PI)), w = clamp(side, .3, Math.PI - .25);
-      if (HAIRS.includes(kind)) for (const m of [-w, w]) hair(m, .25 + .05 * Math.min(far, 12), kind === SCENT, tune);
-      if (EYES.includes(kind)) for (const m of [-w, w]) { const [p, q, e, f] = organ(m), l = cover - .08, z = kind === LIGHT ? .13 : .17; at(p + e * l, q + f * l, z + .05, 0, hue, 0, 1); at(p + e * l, q + f * l, z, 1, kind === LIGHT ? .22 : hue, 0, 0); at(p + e * (l + .05), q + f * (l + .05), z * .5, 0, hue, 0, 1); }
-    }
-  }
-  const born = i => Math.min(1, .35 + (c[(from + i) * CELL + 9] + t) / 12), flesh = i => .3 * born(i) + .2 * k_ + .3 * (loose - 1);
-  for (let i = 0; i < limbs.length; i += 5) at(limbs[i], limbs[i + 1], limbs[i + 2] + tight, 0, hue, bitten, shell);
-  for (let i = 0; i < states; i++) at(body[2 * i], body[2 * i + 1], flesh(i) + tight, 0, hue, bitten, shell);
-  /* The mouth has the colour of what it is best at digesting; jaws stand out beside it. */
-  if (bite > .08) for (const m of [-1, 1]) for (let i = 0; i < 7; i++) { const e = i / 6; at(nose + .3 + (.35 + .5 * bite) * e, noseY + m * (.34 + .22 * bite) * Math.cos(e * 1.45), (.13 + .06 * bite) * (1 - .7 * e), 0, hue, bitten, 1); }
-  at(nose + .44, noseY, .15 + .025 * R + tight * .4, 0, hue, bitten, shell);
-  /* Stripes: across a long body, in rings around a wide one. */
-  const bands = Math.round(a[o + A.bands]), across = a[o + A.arms] < 3, dyed = mod(hue + a[o + A.dye], 1);
-  const striped = (p, q) => { if (!bands) return false; const u = across ? (p + reach) / (2 * reach) : Math.hypot(p, q) / reach; return Math.floor(u * bands * 2) % 2 === 1; };
-  for (const pass of bands ? [false, true] : [false]) {
-    for (let i = 0; i < limbs.length; i += 5) if (striped(limbs[i + 3], limbs[i + 4]) === pass) at(limbs[i], limbs[i + 1], limbs[i + 2], 1, pass ? dyed : hue, pass ? 1 : 0, leaf);
-    for (let i = 0; i < states; i++) if (striped(c[(from + i) * CELL], c[(from + i) * CELL + 1]) === pass) at(body[2 * i], body[2 * i + 1], flesh(i) - (pass ? .06 : 0), 1, pass ? dyed : hue, pass ? 1 : 0, leaf);
-  }
-  at(nose + .46, noseY, .11 + .02 * R, 5, a[o + A.mouth], 0, 0);
-  for (let i = 0; i < states; i++) { const k = (from + i) * CELL; at(body[2 * i], body[2 * i + 1], c[k + 4] * born(i), 2, hue, c[k + 5], c[k + 6]); }
-  if (leaf > .04 && close) for (let i = 0; i < states; i++) for (let j = 0; j < 1 + 3 * leaf; j++) { const w = c[(from + i) * CELL + 8] * 1.7 + j * 2.1; at(body[2 * i] + .4 * Math.cos(w), body[2 * i + 1] + .4 * Math.sin(w), .06 + .06 * leaf, 5, .33, 0, 0); }
-  for (let i = states; i < n; i++) {
-    const k = (from + i) * CELL, on = clamp((c[k + 5] - .05) / .25, 0, 1), w = c[k + 8] * 2.4;
-    /* Many contexts share a centre, so granules are scattered around it. */
-    at(body[2 * i] + (1 - on) * .42 * Math.cos(w), body[2 * i + 1] + (1 - on) * .42 * Math.sin(w), mix(.075, c[k + 4] * 1.5, on), 3, hue, c[k + 5], 0);
-  }
-  for (let i = 0; i < states; i++) { const p = c[(from + i) * CELL + 5]; if (p > .08) at(body[2 * i], body[2 * i + 1], Math.max(.75, 7 / cam.s), 4, hue, p, 0); }
-}
-const bendOf = (o, clock) => limber(o, clock).bend;
-/* Specks that show where the water goes. They are not part of the simulation. */
-const motes = Array.from({length: 520}, () => ({x: Math.random() * W, y: Math.random() * H, age: Math.random()}));
-function drift(ticks, hw, hh) {
-  for (const m of motes) {
-    const k = 4 * (Math.floor(m.y) * W + Math.floor(m.x)), u = (view.water[k + 2] / 255 - .5) / .7, v = (view.water[k + 3] / 255 - .5) / .7;
-    m.x = mod(m.x + u * ticks, W); m.y = mod(m.y + v * ticks, H); m.age += ticks / 260;
-    if (m.age > 1 || view.ground[4 * (Math.floor(m.y) % H * W + Math.floor(m.x) % W) + 3] < 135) { m.x = Math.random() * W * .9999; m.y = Math.random() * H * .9999; m.age = 0; }
-    const x = cam.x + near(m.x - cam.x, W), y = cam.y + near(m.y - cam.y, H);
-    if (Math.abs(x - cam.x) > hw || Math.abs(y - cam.y) > hh) continue;
-    const strong = Math.min(1, 3 * Math.hypot(u, v)) * Math.sin(Math.PI * Math.min(1, m.age));
-    for (let i = 0; i < 6; i++) put(x - u * i * 1.7, y - v * i * 1.7, Math.max(.09, .75 / cam.s), 6, 0, (dark ? .5 : .42) * strong * (1 - i / 6), 0, 0);
-  }
-}
-function draw(t, clock, ticks) {
-  const g = p => { gl.useProgram(p.p); gl.bindVertexArray(p.vao); gl.uniform2f(p.u.cam, cam.x, cam.y); gl.uniform2f(p.u.half_, glc.width / 2, glc.height / 2); gl.uniform1f(p.u.scale, cam.s * dpr); gl.uniform1f(p.u.day, (tick() + t) / DAY % 1); gl.uniform1f(p.u.dark, dark ? 1 : 0); };
-  gl.viewport(0, 0, glc.width, glc.height);
-  if (painted !== tick()) {
-    painted = tick();
-    for (const [unit, data] of [[1, view.water], [0, view.ground]]) { gl.activeTexture(gl.TEXTURE0 + unit); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, data); }
-    /* Another world, or a lost context: the kinds of ground have to be laid out again. */
-    if (laid !== worlds) { laid = worlds; gl.activeTexture(gl.TEXTURE2); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, W, H, 0, gl.RED, gl.UNSIGNED_BYTE, view.coat); }
-  }
-  /* The grain turns the short way when a lock changes. Half a turn is no turn. */
-  for (let k = 0; k < COATS; k++) { const to = view.stats[LOCKS + k]; grain[k] = calm.matches || grain[k] === undefined ? to : grain[k] + near(to - grain[k], 1) * .06; }
-  gl.disable(gl.BLEND);
-  g(field);
-  gl.uniform1i(field.u.ground, 0); gl.uniform1i(field.u.water, 1); gl.uniform1i(field.u.coat, 2);
-  gl.uniform2fv(field.u['grain[0]'], grain.flatMap(v => [Math.cos(Math.PI * v), Math.sin(Math.PI * v)]));
-  for (const [u, k] of [['slide', 'slide'], ['alga', 'alga'], ['rot', 'rot'], ['mat_', 'mat'], ['rock', 'rock'], ['deep', 'deep'], ['warm', 'warm']]) gl.uniform3fv(field.u[u], tone[k].map(v => v / 255));
-  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-  count = 0;
-  const hw = vw / 2 / cam.s, hh = vh / 2 / cam.s;
-  drift(calm.matches ? 0 : Math.min(ticks, 8), hw, hh);
-  for (let i = 0; i < view.n; i++) {
-    const o = i * AGENT, p = pose(o, t), m = view.agents[o + A.reach] * 1.3 + 3 + view.agents[o + A.r];
-    for (const dx of [-W, 0, W]) for (const dy of [-H, 0, H])
-      if (Math.abs(p.x + dx - cam.x) < hw + m && Math.abs(p.y + dy - cam.y) < hh + m) drawAgent(o, p.x + dx, p.y + dy, p.h, t, clock);
-  }
-  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-  g(bodies);
-  gl.uniform3fv(bodies.u.lit, tone.lit.map(v => v / 255));
-  gl.bindBuffer(gl.ARRAY_BUFFER, bodies.buf);
-  gl.bufferData(gl.ARRAY_BUFFER, inst.subarray(0, count * 8), gl.DYNAMIC_DRAW);
-  gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count);
-}
-
 /* ---------- drawing the inside of one mind ---------- */
 const toScreen = (x, y) => [vw / 2 + (x - cam.x) * cam.s, vh / 2 - (y - cam.y) * cam.s];
 let chosen = null, mind = null, hoverCell = -1, pointer = null, lastSpots = [];
-function drawInk(t, clock) {
+function drawInk() {
   pen.setTransform(dpr, 0, 0, dpr, 0, 0);
   pen.clearRect(0, 0, vw, vh);
   lastSpots = [];
   const o = chosen && view.at.get(chosen.id);
   if (o === undefined || o === null) return;
-  const a = view.agents, p = pose(o, t), [sx, sy] = toScreen(p.x, p.y), R = a[o + A.reach], bend = bendOf(o, clock);
-  /* Its species, marked wherever it is. */
-  if (cam.s < INSIDE) for (let i = 0; i < view.n; i++) {
-    const b = i * AGENT;
-    if (b === o || a[b + A.kind] !== a[o + A.kind]) continue;
-    const q = pose(b, t), [x, y] = toScreen(q.x, q.y);
-    pen.strokeStyle = css(tone.ink, .55); pen.lineWidth = 1.25; pen.beginPath(); pen.arc(x, y, (a[b + A.reach] + .8) * cam.s, 0, 7); pen.stroke();
-  }
-  const inside = clamp((cam.s - INSIDE) / 25, 0, 1);
-  if (inside < 1) {
-    pen.strokeStyle = css(tone.ink, .85 * (1 - inside)); pen.lineWidth = 2.5;
-    pen.beginPath(); pen.arc(sx, sy, (R + 1.2) * cam.s, 0, 7); pen.stroke();
-  }
+  const a = view.agents, me = puppets.get(chosen.id), inside = clamp((cam.s - INSIDE) / 25, 0, 1);
+  if (!me?.skin) return;
   if (!inside || !mind) return;
+  face(me);
   const F = mind.stride, S = F - EXTRA;
   const c = view.cells, f = mind.fields, from = a[o + A.from], n = Math.min(a[o + A.states], f.length / F);
-  const ch = Math.cos(p.h), sh = Math.sin(p.h), s = cam.s, spots = lastSpots;
+  const s = cam.s, spots = lastSpots;
   for (let i = 0; i < n; i++) {
-    const k = (from + i) * CELL, [bx, by] = bend(mix(c[k + 2], c[k], t), mix(c[k + 3], c[k + 1], t));
-    spots.push(toScreen(p.x + bx * ch - by * sh, p.y + bx * sh + by * ch));
+    const k = (from + i) * CELL;
+    place(me, c[k], c[k + 1]); spots.push(toScreen(X, Y));
   }
   /* Threads to what it expects next. The lit cell's threads are the live prediction. */
   pen.lineCap = 'round';
@@ -461,7 +37,7 @@ function drawInk(t, clock) {
     const [x, y] = spots[i];
     if (x < -r || y < -r || x > vw + r || y > vh + r) continue;
     const good = c[(from + i) * CELL + 6] * .5 + .5;
-    cellGlyph(pen, x, y, r, reading(f.subarray(i * F, i * F + S)), p.h, inside, dark ? good > .55 : good < .3);
+    cellGlyph(pen, x, y, r, reading(f.subarray(i * F, i * F + S)), me.h, inside, dark ? good > .55 : good < .3);
     if (hoverCell === i) { pen.strokeStyle = css(tone.ink); pen.lineWidth = 2; pen.beginPath(); pen.arc(x, y, r * 1.08, 0, 7); pen.stroke(); }
   }
 }
@@ -640,19 +216,14 @@ let lanes = [];
 /* A species is shown by its largest living member, head to the right, or by the last one there was. */
 function portrait(c, s) {
   const o = view.at.get(s.largest), px = Math.round(28 * dpr);
-  if (o !== undefined && (!s.cells || tick() - s.drawn > 40)) {
-    const a = view.agents, from = a[o + A.from];
-    s.cells = Array.from({length: a[o + A.states]}, (_, i) => [view.cells[(from + i) * CELL], view.cells[(from + i) * CELL + 1]]);
-    s.limbs = view.limbs.slice(a[o + A.limb] * LIMB, (a[o + A.limb] + a[o + A.limbs]) * LIMB);
-    s.reach = a[o + A.reach]; s.loose = a[o + A.loose]; s.drawn = tick();
-  }
+  if (o !== undefined && (!s.rim || tick() - s.drawn > 40) && sim.pm_skin(o / AGENT)) { s.rim = buffer(11).slice(); s.reach = view.agents[o + A.reach]; s.drawn = tick(); }
   const key = `${s.id} ${s.drawn} ${px} ${dark}`;
-  if (!s.cells || c.dataset.key === key) return;
+  if (!s.rim || c.dataset.key === key) return;
   c.dataset.key = key; c.width = c.height = px;
-  const g = c.getContext('2d'), k = .47 * px / Math.max(2.4, s.reach + .3);
-  g.fillStyle = g.strokeStyle = wheel(s.hue); g.lineCap = 'round';
-  for (let i = 0; i < s.limbs.length; i += LIMB) { const [x, y, u, v, w] = s.limbs.subarray(i, i + LIMB); g.lineWidth = Math.max(.2 + Math.min(.9, w), 1.6 / k) * k; g.beginPath(); g.moveTo(px / 2 + x * k, px / 2 - y * k); g.lineTo(px / 2 + (x + u) * k, px / 2 - (y + v) * k); g.stroke(); }
-  for (const [x, y] of s.cells) { g.beginPath(); g.arc(px / 2 + x * k, px / 2 - y * k, Math.max(.45 + .3 * (s.loose - 1), .9 / k) * k, 0, 7); g.fill(); }
+  const g = c.getContext('2d'), k = .47 * px / Math.max(2.4, s.reach + .5), r = s.rim;
+  g.fillStyle = wheel(s.hue); g.beginPath();
+  for (let i = 0; i < r.length; i += 5) { if (r[i + 4] === 0 && i) g.closePath(); g[r[i + 4] === 0 ? 'moveTo' : 'lineTo'](px / 2 + r[i] * k, px / 2 - r[i + 1] * k); }
+  g.closePath(); g.fill('evenodd');
 }
 /* The nearest ancestor that has a lane of its own. */
 const stem = (s, shown) => { let p = kin.get(s.parent); for (let i = 0; p && i < 99; i++) { if (shown.has(p.id)) return p; p = kin.get(p.parent); } return null; };
@@ -698,7 +269,7 @@ function tree() {
     g.beginPath(); [...up, ...down.reverse()].forEach(([x, y], k) => g[k ? 'lineTo' : 'moveTo'](x, y)); g.closePath(); g.fill(); g.stroke();
   });
 }
-$('names').onclick = e => { const b = e.target.closest('button'), s = b && kin.get(+b.value); if (s?.count) { choose(view.at.has(s.largest) ? s.largest : null); cam.ts = Math.max(cam.ts > INSIDE ? home() : cam.ts, home()); } };
+$('names').onclick = e => { const b = e.target.closest('button'), s = b && kin.get(+b.value); if (s?.count) { choose(view.at.has(s.largest) ? s.largest : null); meet(); } };
 
 /* ---------- the panel ---------- */
 const facts = (id, rows) => { const d = $(id); while (d.children.length < rows.length) d.append(Object.assign(document.createElement('div'), {innerHTML: '<dt></dt><dd></dd>'})); rows.forEach(([k, v], i) => { const e = d.children[i]; if (e.firstChild.textContent !== k) e.firstChild.textContent = k; if (e.lastChild.textContent !== v) e.lastChild.textContent = v; }); };
@@ -794,17 +365,17 @@ function choose(id) {
   hoverCell = -1; $('tip').hidden = true;
   if (id === null || o === undefined) { chosen = null; mind = null; if (cam.ts > INSIDE) cam.ts = home(); panel(true); return; }
   const a = view.agents;
-  chosen = {id, kind: a[o + A.kind], age: a[o + A.age], seen: tick()};
+  chosen = {id, kind: a[o + A.kind], age: a[o + A.age], seen: tick(), since: performance.now() + 1200};
   $('name').textContent = a[o + A.flags] & 16 ? 'Dice-roller' : nameOf(chosen.kind);
   cam.follow = true;
   inspect(); panel(true); $('panel').scrollTop = 0;
 }
 $('close').onclick = () => choose(null);
-$('hunter').onclick = () => { const s = hunters(); if (s) { choose(s.largest); cam.ts = Math.max(cam.ts > INSIDE ? home() : cam.ts, home()); } };
+$('hunter').onclick = () => { const s = hunters(); if (s) { choose(s.largest); meet(); } };
 $('big').onclick = () => {
   let best = null, size = 0;
   for (let i = 0; i < view.n; i++) { const o = i * AGENT; if (view.agents[o + A.size] > size) { size = view.agents[o + A.size]; best = view.agents[o]; } }
-  if (best !== null) choose(best);
+  if (best !== null) { choose(best); meet(); }
 };
 $('dive').onclick = () => {
   if (!view.at.has(chosen.id)) return choose(relative());
@@ -840,6 +411,8 @@ $('about').onclick = e => { if (e.target === $('about')) $('about').close(); };
 
 const least = () => Math.max(vw / W, vh / H);
 const home = () => Math.max(least(), 8);
+/* Close enough to see what the one that is followed is doing. */
+const meet = () => { const o = chosen && view.at.get(chosen.id); if (o != null) cam.ts = Math.max(home(), clamp(Math.min(vw, vh) / (4.5 * (view.agents[o + A.reach] + 1)), 13, 30)); };
 function zoom(k, x = vw / 2, y = vh / 2) {
   const s = clamp(cam.ts * k, least(), NEAREST);
   if (!(chosen && cam.follow)) { cam.tx += (x - vw / 2) * (1 / cam.ts - 1 / s); cam.ty -= (y - vh / 2) * (1 / cam.ts - 1 / s); }
@@ -848,16 +421,17 @@ function zoom(k, x = vw / 2, y = vh / 2) {
   if (!chosen && s > INSIDE) { const id = under(vw / 2, vh / 2, 6); if (id !== null) choose(id); }
 }
 function under(x, y, slack = 1.2) {
-  const wx = cam.x + (x - vw / 2) / cam.s, wy = cam.y - (y - vh / 2) / cam.s, a = view.agents;
-  let best = null, least_ = 1e9;
-  for (let i = 0; i < view.n; i++) {
-    const o = i * AGENT, dx = near(wx - a[o + A.x], W), dy = near(wy - a[o + A.y], H), far = Math.max(slack, 14 / cam.s);
-    if (Math.hypot(dx, dy) > a[o + A.reach] + far) continue;
+  const wx = cam.x + (x - vw / 2) / cam.s, wy = cam.y - (y - vh / 2) / cam.s, far = Math.max(slack, 14 / cam.s);
+  let best = null, least_ = far;
+  for (const p of seen) {
+    if (p.dead) continue;
+    face(p);
+    const dx = near(wx - p.X, W), dy = near(wy - p.Y, H);
+    if (Math.hypot(dx, dy) > p.L * 1.2 + far) continue;
     /* The nearest cell counts, not the middle: there may be nothing at the middle of a ring. */
-    const u = Math.cos(a[o + A.h]), v = Math.sin(a[o + A.h]), x_ = dx * u + dy * v, y_ = dy * u - dx * v, c = view.cells, from = a[o + A.from];
-    let d = a[o + A.states] ? 1e9 : Math.hypot(dx, dy);
-    for (let k = from * CELL; k < (from + a[o + A.states]) * CELL; k += CELL) d = Math.min(d, Math.hypot(c[k] - x_, c[k + 1] - y_) - .5);
-    if (d < far && d < least_) { least_ = d; best = a[o]; }
+    let d = p.states ? 1e9 : Math.hypot(dx, dy) - .5;
+    for (let k = p.from * CELL; k < (p.from + p.states) * CELL; k += CELL) { place(p, p.c[k], p.c[k + 1]); d = Math.min(d, Math.hypot(near(X - wx, W), near(Y - wy, H)) - .5); }
+    if (d < least_) { least_ = d; best = p.id; }
   }
   return best;
 }
@@ -948,13 +522,13 @@ function legend() {
 }
 
 /* ---------- running ---------- */
-let growing = 0, rushed = 0, owed = 0, last = 0, recorded = 0;
+let growing = 0, worked = 0, rushed = 0, owed = 0, last = 0, recorded = 0;
 function begin(s) {
   seed = s; $('seed').value = s;
   sim.pm_new(seed, 44, ['first', 'evolved', 'shapes'].indexOf($('from').value));
   for (const [id, k] of RULES) sim.pm_rule(k, +$(id).value);
   sim.pm_rule(2, $('grow').checked ? 1 : 0); sim.pm_rule(3, $('breed').checked ? 1 : 0);
-  lives.clear(); kin.clear(); world.t = []; world.pop = []; world.census = []; recorded = 0; painted = -1; worlds++; grain = [];
+  lives.clear(); kin.clear(); world.t = []; world.pop = []; world.census = []; recorded = 0; painted = -1; worlds++; grain = []; lived = -1;
   chosen = mind = null; owed = busy = 0; ready = false;
   growing = 1000; rushed = performance.now();
   snapshot(); record();
@@ -964,7 +538,7 @@ function begin(s) {
 function resize() {
   dpr = Math.min(devicePixelRatio || 1, 2.5);
   vw = stage.clientWidth; vh = stage.clientHeight;
-  for (const c of [glc, ink]) { c.width = Math.round(vw * dpr); c.height = Math.round(vh * dpr); }
+  for (const [c, k] of [[glc, dpr * sharp], [ink, dpr]]) { c.width = Math.round(vw * k); c.height = Math.round(vh * k); }
   cam.ts = clamp(cam.ts, least(), NEAREST); cam.s = clamp(cam.s, least(), NEAREST);
 }
 /* Births stop at as many organisms as this machine can carry, which is as many as can think within
@@ -977,7 +551,7 @@ function afford(ms) {
   if (n > 40) sim.pm_rule(5, clamp(Math.round(n * 30 / cost), 80, 240));
 }
 function frame(now) {
-  const dt = Math.min(.1, (now - last) / 1000 || 0); last = now;
+  const gap = now - last, dt = Math.min(.1, gap / 1000 || 0), woke = performance.now(); last = now;
   if (playing) {
     owed = growing ? 1e4 : Math.min(owed + dt * TICKS_PER_SECOND * speed, 1e4);
     let stepped = false, steps = 0; const begun = performance.now(), until = begun + (growing ? 45 : speed > 100 ? 28 : owed >= 1 ? 14 : 7);
@@ -997,21 +571,28 @@ function frame(now) {
   const t = speed > 100 || growing ? 1 : clamp(owed, 0, 1);
   const o = chosen ? view.at.get(chosen.id) : undefined;
   const ease = calm.matches ? 1 : 1 - Math.exp(-dt * 5);
-  if (o !== undefined && cam.follow) { const p = pose(o, t); cam.tx = p.x; cam.ty = p.y - (vw < 560 ? 34 : 20) / cam.s; }
+  live(t, playing ? dt : 0, growing ? 1e4 : speed);
+  const p = o !== undefined && puppets.get(chosen.id);
+  if (p && cam.follow) { cam.tx = p.x; cam.ty = p.y - (vw < 560 ? 34 : 20) / cam.s; }
   cam.s = Math.exp(mix(Math.log(cam.s), Math.log(cam.ts), ease));
   const pull = o !== undefined && cam.follow && cam.s > INSIDE ? 1 - (1 - ease) ** 3 : ease;
   cam.x += near(cam.tx - cam.x, W) * pull; cam.y += near(cam.ty - cam.y, H) * pull;
-  draw(t, now / 1000, playing ? dt * TICKS_PER_SECOND * speed : 0); drawInk(t, now / 1000); panel();
+  draw(t, playing ? dt * Math.min(speed, 3) : 0, playing ? dt * TICKS_PER_SECOND * speed : 0); drawInk(); panel();
   if (hoverCell >= 0 && pointer) hover();
+  /* Frames that take long although the script was quick are the graphics card's: draw fewer pixels. */
+  if (gap < 250 && !growing) laggard = mix(laggard, gap - worked, .05);
+  worked = performance.now() - woke;
+  if (laggard > 27 && sharp > .5) { sharp = Math.max(.5, sharp - .17); laggard = 0; resize(); }
   requestAnimationFrame(frame);
 }
-/* The first generation is grown; settle on the member with the most to see: many cells, far apart. */
+/* The first generation is grown; settle where there is most to see: many cells, far apart, in company. */
 function arrive() {
   const a = view.agents;
+  const company = o => { let n = -1; for (let q = 0; q < a.length; q += AGENT) if (Math.hypot(near(a[q + A.x] - a[o + A.x], W), near(a[q + A.y] - a[o + A.y], H)) < 15) n++; return n; };
   let best = -1, most = 0;
-  for (let o = 0; o < a.length; o += AGENT) { const v = a[o + A.reach] * Math.sqrt(a[o + A.states]); if (v > most) [best, most] = [a[o], v]; }
+  for (let o = 0; o < a.length; o += AGENT) { const v = a[o + A.reach] * Math.sqrt(a[o + A.states]) * (1 - .7 * a[o + A.root]) * (1 + .6 * Math.min(4, company(o))); if (v > most) [best, most] = [a[o], v]; }
   if (best >= 0) choose(best); else $('big').click();
-  cam.ts = home() * 1.3;
+  meet();
 }
 async function start(saved) {
   try {
@@ -1035,4 +616,3 @@ async function start(saved) {
 const hot = window.claude?.hot;
 hot?.snapshot?.(() => ({seed, from: $('from').value}));
 if (hot?.ready) hot.ready(start); else start();
-}

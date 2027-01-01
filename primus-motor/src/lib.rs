@@ -6,6 +6,7 @@ pub mod math;
 pub mod mind;
 pub mod place;
 pub mod plan;
+pub mod skin;
 pub mod trials;
 pub mod web;
 pub mod world;
